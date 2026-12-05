@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   send:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/test/august-edition-mail'
     name: collect + render + send formal test
     environment: production
     runs-on: ubuntu-latest
