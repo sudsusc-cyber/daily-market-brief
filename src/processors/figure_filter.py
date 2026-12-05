@@ -223,7 +223,7 @@ _TASK_INSTRUCTION = """\
   例:明确 AI capex 方向、先进制程需求判断、并购意图、资本配置战略转向、监管立场改变。
 - **4 分**:有明确方向、新信息、具体约束或可验证判断,值得日报展示。
   例:下季度指引、新产品路线图时间、具体产能数字、客户结构变化。
-- **3 分**:真实且有具体对象或判断，信息普通也可以展示，由排序决定版面。
+- **3 分**:真实但信息普通，作为背景，不展示。
   例:针对特定产品、需求、竞争或经营约束的普通行业评论。
 - **2 分**:真实但偏 PR、泛泛而谈、宣传意味强,不展示。
   例:"我们很兴奋""客户需求强劲""AI 是未来"等空泛口号。
@@ -253,7 +253,7 @@ _TASK_INSTRUCTION = """\
 
 【关键要求】
 - 保留完整原句及其否定、数字、对象和条件，不改写、不补充；程序负责统一行文及人物署名。
-- score 必须打数字 1-5;score 1-2 必须打 no(即使本人原话,内容不够格也不展示)
+- score 必须打数字 1-5；仅 4-5 分可展示。
 
 【跨媒体合并规则(重中之重!)】
 下列仅为查找同源的线索，任何单一线索都不足以合并；须确认同一场合且观点事实等价，数字、对象、否定、状态变化必须分别保留：
@@ -386,7 +386,7 @@ def _parse_output_result(text: str, items: list[FigureMention], *, person='', pe
             logger.info("figure_filter.invalid_score score=%d text=%s", score, body[:60])
             invalid_yes = True
             continue
-        if score < (3 if person else 4):
+        if score < 4:
             logger.info("figure_filter.low_score score=%d text=%s", score, body[:60])
             continue
         # A model merging indexes does not prove that their facts are equal.
@@ -524,23 +524,6 @@ def filter_one(bundle: FigureBundle, *, client: LLMClient, max_items: int = 5, h
 
     def result(processing_error=None):
         nonlocal kept
-        # The model ranks useful statements; it is not the sole admission gate.
-        # If it rejects every item or fails, try already source-bound statements
-        # at ordinary priority. Identity, dates and translations are replayed.
-        if not kept:
-            decisions = [decision for record in audit if record.get('phase') == 'selection'
-                         for decision in record.get('decisions', [])]
-            eligible = {d['index'] for d in decisions if str(d.get('score', '')).isdigit() and int(d['score']) >= 3}
-            # Restore ordinary, concrete statements rejected only by ranking.
-            # A score 1/2 factual/editorial rejection is not overridden by a
-            # headline-name regex. Without model output, source verification
-            # remains available for a bounded outage recovery.
-            lines = '\n'.join(f"▦ {i}: yes | score=3 | {factual_excerpt(item)}"
-                              for i, item in enumerate(qualified, 1) if not decisions or i in eligible)
-            fallback = _parse_output_result(lines, qualified, person=bundle.person, person_en=bundle.person_en)
-            if fallback.items:
-                kept = fallback.items
-                audit.append({'phase': 'verified_statement_recovery', 'recovered': len(kept)})
         for point in kept:
             point.history_text = '；'.join(dict.fromkeys(row.get('validated_text', row['output_text']) for row in point.evidence))
             for row in point.evidence:
