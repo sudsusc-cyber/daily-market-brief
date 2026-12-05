@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -333,7 +335,7 @@ def _fetch_simple_index(ticker: str, display_name: str, unit: str = "") -> Senti
 
 # ---------- multpl.com: Shiller PE ----------
 @retry(max_attempts=3, base_delay=1.0)
-def _fetch_shiller_pe() -> SentimentMetric:
+def _fetch_multpl_shiller_pe() -> SentimentMetric:
     url = "https://www.multpl.com/shiller-pe/table/by-month"
     resp = requests.get(url, headers={"User-Agent": "daily-market-brief/0.1"}, timeout=20)
     resp.raise_for_status()
@@ -347,6 +349,47 @@ def _fetch_shiller_pe() -> SentimentMetric:
     current = _finite_float(rows[0][1].get_text(" ", strip=True))
     return SentimentMetric(name="Shiller PE", current=current, prior=None, rating=None,
                            observed_at=observed, fetched_at=datetime.now(UTC).isoformat(), source=url)
+
+
+def _fetch_gurufocus_shiller_pe() -> SentimentMetric:
+    """Use the page's dated, current S&P 500 CAPE, not a monthly chart point.
+
+    The date is the provider's page as-of timestamp, not a claim that a trade
+    occurred on that date. Reject stale cached pages and ambiguous values.
+    """
+    url = "https://www.gurufocus.com/shiller-PE.php"
+    response = requests.get(url, headers={"User-Agent": "daily-market-brief/0.1"}, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "lxml")
+    matches = [h for h in soup.find_all("h3") if re.match(r"^Shiller PE:\s*\d", h.get_text(" ", strip=True))]
+    if len(matches) != 1:
+        raise ValueError("GuruFocus current Shiller PE heading missing or ambiguous")
+    heading = matches[0]
+    match = re.match(r"^Shiller PE:\s*(\d+(?:\.\d+)?)\b", heading.get_text(" ", strip=True))
+    parent = heading.parent
+    timestamp = re.search(r"Date:\s*([A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+[+-]\d{4})", parent.get_text(" ", strip=True))
+    if not match or not timestamp:
+        raise ValueError("GuruFocus Shiller PE value or timestamp missing")
+    as_of = parsedate_to_datetime(timestamp.group(1))
+    now = datetime.now(UTC)
+    age = now - as_of.astimezone(UTC)
+    value = _finite_float(match.group(1))
+    if not value or value <= 0 or not timedelta(minutes=-5) <= age <= timedelta(hours=24):
+        raise ValueError("GuruFocus Shiller PE value or as-of timestamp invalid")
+    return SentimentMetric(name="Shiller PE", current=value, prior=None, rating=None,
+                           observed_at=as_of.date().isoformat(), fetched_at=now.isoformat(), source=url)
+
+
+def _fetch_shiller_pe() -> SentimentMetric:
+    try:
+        metric = _fetch_multpl_shiller_pe()
+        _validate_observation(metric.observed_at, "ShillerPE", date.today())
+        if metric.error or _finite_float(metric.current) is None or metric.current <= 0:
+            raise ValueError("multpl Shiller PE value invalid")
+        return metric
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sentiment.shiller_primary_failed exc_type=%s", type(exc).__name__)
+        return _fetch_gurufocus_shiller_pe()
 
 
 # ---------- FRED: 高收益债利差 BAMLH0A0HYM2 ----------
