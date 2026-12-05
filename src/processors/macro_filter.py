@@ -222,6 +222,10 @@ def _rebuild_safe_html(
                 continue
             seen.add(index)
             item = flat_items[index - 1]
+            if not macro_candidate(item):
+                if rejections is not None:
+                    rejections.append(f"index={index} reason=macro_editorial_gate")
+                continue
             if not is_safe_url(item.url):
                 if rejections is not None:
                     rejections.append(f"index={index} reason=unsafe_url")
@@ -230,6 +234,12 @@ def _rebuild_safe_html(
             if not supported or not mapping:
                 if rejections is not None:
                     rejections.append(f"index={index} reason=no_verified_excerpt")
+                continue
+            # A generic phrase about unnamed executives is not self-contained;
+            # a title naming the company cannot silently supply the missing actor.
+            if re.search(r'^(?:Improper\s+)?[‘\'"“]?(?:tone at the top|high.level tone)|^(?:高层基调|管理层基调)', supported, re.I):
+                if rejections is not None:
+                    rejections.append(f"index={index} reason=missing_subject")
                 continue
             key = canonical_fact(supported)
             group = groups.setdefault(key, {"text": supported, "items": [], "evidence": [], "rank": editorial_rank})
