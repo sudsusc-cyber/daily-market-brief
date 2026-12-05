@@ -72,6 +72,9 @@ AUTO_RULES: dict[str, AutoRule] = {
 }
 
 
+AUTO_RULES = {ticker: rule for ticker, rule in AUTO_RULES.items() if ticker in POLICIES}
+
+
 def validate_auto_rule_coverage() -> None:
     if set(AUTO_RULES) != set(POLICIES):
         raise RuntimeError("自动估值规则与固定政策覆盖不一致")

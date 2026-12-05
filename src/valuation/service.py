@@ -231,7 +231,7 @@ def cached_morningstar_displays(
         prices=prices,
     )
     pop_mart = load_target(state_dir=state_dir, config_dir=config_dir, checked_at=checked_at)
-    if pop_mart is not None:
+    if POP_MART_TICKER in prices and pop_mart is not None:
         displays[POP_MART_TICKER] = target_display(pop_mart, price=prices.get(POP_MART_TICKER), retained=True)
     return apply_user_references(displays, fair_values=values, prices=prices,
         config_dir=config_dir, checked_at=checked_at)
@@ -280,7 +280,7 @@ def prepare_valuation_displays(
             prices=prices,
             checked_at=checked_at,
             baseline_path=config_dir / "morningstar_verified_snapshot.json",
-            excluded_tickers=frozenset({POP_MART_TICKER}),
+            excluded_tickers=frozenset({POP_MART_TICKER, '0700.HK'} - set(prices)) | frozenset({POP_MART_TICKER}),
         )
         displays = apply_morningstar_fair_values(
             displays,

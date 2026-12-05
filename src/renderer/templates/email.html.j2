@@ -458,7 +458,7 @@
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">昨日动态</div>
-            <div style="font-family:{{ serif_body }}; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Yesterday in Holdings</div>
+            <div style="font-family:Charter,Georgia,serif; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Yesterday in Holdings</div>
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
@@ -488,15 +488,15 @@
            → 这里 `| safe` 才是安全的。 #}
         <tr>
           <td style="padding:24px 24px 0 24px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink }}; letter-spacing:0.02em;">
-            {{ company_news_summary.summary_html | news_paragraphs | cjk_spaced | safe }}
+            {{ company_news_summary.summary_html | cjk_spaced | safe }}
           </td>
         </tr>
         {% if company_news_summary.footnotes %}
-        <tr data-source-list="true">
+        <tr>
           <td style="padding:18px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for f in company_news_summary.footnotes %}
-              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important; text-decoration:none!important; font-family:{{ serif_body }}; font-size:11.5px; letter-spacing:0.02em; display:inline-block;max-width:100%;box-sizing:border-box;padding-right:16px;margin:0 0 4px 0; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
+              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
               {% endfor %}
             </div>
           </td>
@@ -518,18 +518,18 @@
           <td style="padding:48px 24px 0 24px;">
             {% for item in frontier_labs_items[:2] %}
             <p style="margin:{% if loop.first %}0{% else %}6px{% endif %} 0 0 0; font-family:{{ serif_body }}; font-size:12.5px; line-height:1.6; color:{{ color_ink_soft }}; letter-spacing:0.02em;">
-              <span style="font-family:{{ serif_display }}; font-size:14px; font-weight:500; color:{{ color_lab_pinned if item.lab in ('OpenAI', 'Anthropic') else color_ink }}; letter-spacing:0.04em;">{{ item.labs | join(" / ") if item.labs else item.lab }}</span>
+              <span style="font-family:{{ serif_display }}; font-size:14px; font-weight:500; color:{{ color_lab_pinned if item.lab in ('OpenAI', 'Anthropic') else color_ink }}; letter-spacing:0.04em;">{{ item.lab }}</span>
               <span style="color:{{ color_muted }}; margin:0 0.7em;">｜</span>
-              {{ item.text | sentence_end | cjk_spaced }}<sup><a href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important; text-decoration:none!important; font-family:{{ serif_body }}; font-size:11px; font-style:normal; margin-left:3px;margin-right:2px;">[{{ loop.index }}]</a></sup>
+              {{ item.text | cjk_spaced }}<sup><a href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11px; font-style:normal;">[{{ loop.index }}]</a></sup>
             </p>
             {% endfor %}
           </td>
         </tr>
-        <tr data-source-list="true">
+        <tr>
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for item in frontier_labs_items[:2] %}
-              <a class="source-link" href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important; text-decoration:none!important; font-family:{{ serif_body }}; font-size:11.5px; letter-spacing:0.02em; display:inline-block;max-width:100%;box-sizing:border-box;padding-right:16px;margin:0 0 4px 0; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ loop.index }}] {{ item.source_name }}</a>
+              <a class="source-link" href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ loop.index }}] {{ item.source_name }}</a>
               {% endfor %}
             </div>
           </td>
@@ -542,7 +542,7 @@
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">关键发言</div>
-            <div style="font-family:{{ serif_body }}; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Voices</div>
+            <div style="font-family:Charter,Georgia,serif; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Voices</div>
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
@@ -578,7 +578,7 @@
             <blockquote style="margin:0 0 14px 0; padding:2px 0 2px 16px; border-left:2px solid {{ color_accent }};
                                 font-family:{{ serif_quote }}; font-size:17px; font-style:italic;
                                 line-height:1.8; color:{{ color_ink }}; letter-spacing:0.02em;">
-              {{ kp.text | sentence_end | cjk_spaced }}{%- if kp.footnote_index %}<sup><a href="{{ kp.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important;text-decoration:none!important;font-size:11px;font-family:{{ serif_body }};font-style:normal;margin-left:3px;margin-right:2px;">[{{ kp.footnote_index }}]</a></sup>{%- endif %}
+              {{ kp.text | cjk_spaced }}{%- if kp.footnote_index %}<sup><a href="{{ kp.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1;text-decoration:none;font-size:11px;font-family:Charter,Georgia,serif;font-style:normal;margin-left:1px;">[{{ kp.footnote_index }}]</a></sup>{%- endif %}
             </blockquote>
             {% endfor %}
             {# Editorial byline:右对齐,中文署名前接 36px 实线短横(用 inline-block
@@ -592,11 +592,11 @@
         {% endfor %}
         {# 章节底部统一脚注列表:维持原蓝色超链接,与全文其它脚注一致 #}
         {% if figure_footnotes %}
-        <tr data-source-list="true">
+        <tr>
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for fn in figure_footnotes %}
-              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important; text-decoration:none!important; font-family:{{ serif_body }}; font-size:11.5px; letter-spacing:0.02em; display:inline-block;max-width:100%;box-sizing:border-box;padding-right:16px;margin:0 0 4px 0; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a>
+              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a>
               {% endfor %}
             </div>
           </td>
@@ -610,7 +610,7 @@
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">宏观视野</div>
-            <div style="font-family:{{ serif_body }}; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Macro Horizon</div>
+            <div style="font-family:Charter,Georgia,serif; font-size:11px; color:{{ color_muted }}; letter-spacing:0.3em; text-transform:uppercase; margin:8px 0 0 0;">Macro Horizon</div>
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
@@ -640,15 +640,15 @@
            → 这里 `| safe` 才是安全的。 #}
         <tr>
           <td style="padding:24px 24px 0 24px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink }}; letter-spacing:0.02em;">
-            {{ macro_news_summary.summary_html | news_paragraphs | cjk_spaced | safe }}
+            {{ macro_news_summary.summary_html | cjk_spaced | safe }}
           </td>
         </tr>
         {% if macro_news_summary.footnotes %}
-        <tr data-source-list="true">
+        <tr>
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for f in macro_news_summary.footnotes %}
-              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1!important; text-decoration:none!important; font-family:{{ serif_body }}; font-size:11.5px; letter-spacing:0.02em; display:inline-block;max-width:100%;box-sizing:border-box;padding-right:16px;margin:0 0 4px 0; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
+              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
               {% endfor %}
             </div>
           </td>
@@ -656,54 +656,6 @@
         {% endif %}
         {% endif %}{# end quality fallback / silence / summary #}
         {% endif %}{# end macro_news outer #}
-
-        {% if judgment_section or (buffett_13f and buffett_13f.is_new) or jiangsu_fuel_alert %}
-        <tr>
-          <td style="padding:48px 24px 0 24px;">
-            {# ❀ 横线 ornament — table-based 以兼容 Outlook(避免 flex/grid,符合 CLAUDE.md 邮件约束) #}
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-bottom:36px; border-collapse:collapse;">
-              <tr>
-                <td width="50%" style="border-bottom:1px solid {{ color_hairline }}; line-height:1px; font-size:0; height:8px;">&nbsp;</td>
-                <td rowspan="2" style="padding:0 18px; font-family:'Apple Color Emoji','Segoe UI Symbol','Noto Sans Symbols','Songti SC','STSong',serif; font-size:14px; line-height:1; color:#a89c83; white-space:nowrap; vertical-align:middle;">❀</td>
-                <td width="50%" style="border-bottom:1px solid {{ color_hairline }}; line-height:1px; font-size:0; height:8px;">&nbsp;</td>
-              </tr>
-              <tr>
-                <td style="line-height:1px; font-size:0; height:7px;">&nbsp;</td>
-                <td style="line-height:1px; font-size:0; height:7px;">&nbsp;</td>
-              </tr>
-            </table>
-            {% if judgment_section %}
-            <div style="font-size:15px; line-height:2; color:{{ color_ink }}; text-align:center;">
-              {% for item in judgment_section.items %}
-              <div style="{% if not loop.last %}margin-bottom:14px;{% endif %}">
-                <span style="color:{{ color_accent }};">「{% if item.subject %}{{ item.subject }} · {% endif %}{{ item.thesis }}」</span><sup><a href="{{ item.url }}" target="_blank" rel="noopener" style="color:#0563C1!important;text-decoration:none!important;font-size:11px;margin-left:3px;margin-right:2px;">[{{ loop.index }}]</a></sup>{% if item.marker %}<span data-judgment-marker="true" style="font-family:{{ serif_body }}; font-size:11.5px; color:{{ color_muted }}; letter-spacing:0.08em; white-space:nowrap;">&nbsp;&nbsp;{{ item.marker }}</span>{% endif %}
-              </div>
-              {% endfor %}
-            </div>
-            {% endif %}
-            {% if buffett_13f and buffett_13f.is_new %}
-            <div style="margin-top:{% if judgment_section %}36px{% else %}0{% endif %}; text-align:center; font-family:{{ serif_body }}; font-size:13.5px; line-height:1.9; color:{{ color_muted }}; letter-spacing:0.02em;">
-              伯克希尔最新 13F 已于 {{ buffett_13f.latest.filed_at | bj_date_cn }}披露
-              <br/>
-              <a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0001067983&amp;type=13F-HR&amp;dateb=&amp;owner=include&amp;count=40" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-size:12px; letter-spacing:0.06em; border-bottom:0.5px solid #B5D0EC; padding-bottom:1px;">前往 SEC EDGAR 查阅持仓</a>
-            </div>
-            {% endif %}
-            {% if jiangsu_fuel_alert %}
-            <div style="margin-top:{% if judgment_section or (buffett_13f and buffett_13f.is_new) %}36px{% else %}0{% endif %}; text-align:center; font-family:{{ serif_body }}; font-size:13.5px; line-height:1.9; color:{{ color_muted }}; letter-spacing:0.02em;">
-              <span style="color:{{ color_accent }}; letter-spacing:0.08em;">油价预告</span>
-              <br/>
-              预计 {{ jiangsu_fuel_alert.adjustment_date.month }} 月 {{ jiangsu_fuel_alert.adjustment_date.day }} 日 24 时{% if jiangsu_fuel_alert.direction == "待定" %}开启调价窗口{% else %}{{ jiangsu_fuel_alert.direction | e }}{% endif %}
-              <br/>
-              <span style="font-size:12.5px; color:{{ color_ink_soft }};">{{ jiangsu_fuel_alert.detail | e }}</span><br>
-              {% if jiangsu_fuel_alert.forecast_method == "news" %}媒体预测 · {{ jiangsu_fuel_alert.observed_at or "日期未明" }} · <a href="{{ jiangsu_fuel_alert.forecast_url | safe_url }}">{{ jiangsu_fuel_alert.forecast_source }}</a>
-              {% elif jiangsu_fuel_alert.forecast_method == "crude_proxy" %}模型代理 · Brent/WTI 原油均价推算（非官方调价） · 观测 {{ jiangsu_fuel_alert.observed_at or "日期未明" }} · {{ jiangsu_fuel_alert.forecast_source }}
-              {% else %}仅调价窗口提醒，方向待确认{% endif %}<br>
-              实际调价以<a href="{{ jiangsu_fuel_alert.official_url | safe_url }}">江苏发改委公告</a>为准
-            </div>
-            {% endif %}
-          </td>
-        </tr>
-        {% endif %}
 
         {# 装饰性结尾 #}
         <tr>

@@ -47,7 +47,7 @@ def _format_pct(v: float | None) -> str:
 
 def _build_mock_signals() -> list[StockSignal]:
     """
-    构造 15 只样例数据,与真实持仓 ticker 一致以复用 logo 文件。
+    构造当前持仓样例数据,与真实持仓 ticker 一致以复用 logo 文件。
     默认全部 OK,包含 DCA / LUMP_SUM / NONE 三种信号 + BRK.B 的"无 logo 文字 fallback"。
     错误态视觉若需复核,临时把任一行最后一个字段填字符串错误信息即可。
     """
@@ -62,11 +62,9 @@ def _build_mock_signals() -> list[StockSignal]:
         (HOLDINGS[7], 462.10, 451.20, 388.40, None),  # BRK.B, NONE(无 logo,走文字 fallback)
         (HOLDINGS[8], 64.20, 68.40, 60.10, None),  # KO, 无120周 DCA
         (HOLDINGS[9], 268.90, 295.40, 312.80, None),  # AXP, LUMP_SUM
-        (HOLDINGS[10], 412.40, 380.60, 340.20, None),  # 0700.HK, NONE
-        (HOLDINGS[11], 157.10, 136.01, 89.67, None),  # 9992.HK 泡泡玛特, NONE
-        (HOLDINGS[12], 512.30, 478.20, 412.60, None),  # MA 万事达, NONE
-        (HOLDINGS[13], 445.80, 462.10, 398.40, None),  # LIN, 无120周 DCA
-        (HOLDINGS[14], 310.00, 270.00, 230.00, None),  # QQQM, 样例行情, NONE
+        (HOLDINGS[10], 512.30, 478.20, 412.60, None),  # MA 万事达, NONE
+        (HOLDINGS[11], 445.80, 462.10, 398.40, None),  # LIN, 无120周 DCA
+        (HOLDINGS[12], 310.00, 270.00, 230.00, None),  # QQQM, 样例行情, NONE
     ]
 
     signals: list[StockSignal] = []

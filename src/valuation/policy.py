@@ -81,6 +81,11 @@ POLICIES: dict[str, ValuationPolicy] = {
     "LIN": _p("LIN", "lin_consolidated_fcff_v1", "fcff", 0.10, 0.025, "USD", "USD", cik="0001707925", domains=("investors.linde.com", "sec.gov")),
 }
 
+# Keep definitions available in source history, but exclude former holdings from
+# valuation refresh, display, and publication.
+POLICIES = {ticker: policy for ticker, policy in POLICIES.items()
+            if ticker in {holding.ticker for holding in COMPANY_HOLDINGS}}
+
 
 def validate_policy_coverage() -> None:
     holdings = {holding.ticker for holding in COMPANY_HOLDINGS}

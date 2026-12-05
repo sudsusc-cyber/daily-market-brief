@@ -33,7 +33,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from src.collectors import (
-    buffett_13f,
+    buffett_13f,  # noqa: F401 — historical integration compatibility
     company_news,
     figures,
     frontier_labs,
@@ -44,10 +44,10 @@ from src.collectors import (
     stocks,
 )
 from src.config import COMPANY_HOLDINGS, HOLDINGS, Holding
+from src.processors import august_intro as holdings_intro
 from src.processors import (
     figure_filter,
     frontier_labs_filter,
-    holdings_intro,
     macro_filter,
     news_summarizer,
     sentiment_judge,
@@ -60,7 +60,7 @@ from src.processors.news_selection import (
     frontier_candidate,
     macro_candidate,
 )
-from src.processors.thesis import renderer as thesis_renderer
+from src.processors.thesis import renderer as thesis_renderer  # noqa: F401
 from src.renderer.render import render_email
 from src.sender.smtp_sender import InlineImage, send_html_email
 from src.settings import load_settings
@@ -441,23 +441,8 @@ def main() -> int:
         finnhub_api_key=settings.finnhub_api_key,
     )
 
-    logger.info("collect.buffett_13f")
-    buffett_13f_state_path = _STATE_DIR / "last_13f.json"
-    buffett_bundle, buffett_13f_pending_save = budget.call(buffett_13f.fetch,
-        state_path=buffett_13f_state_path, seconds=30,
-        fallback=lambda: timed_out("13F", (buffett_13f.BuffettBundle(error="取数超时"), None)))
-
-    logger.info("collect.jiangsu_fuel")
-    jiangsu_fuel_alert = _collect_fuel_alert(
-        budget=budget,
-        on_timeout=lambda schedule: timed_out("油价", schedule),
-        today=now_bj.date(),
-        fred_api_key=settings.fred_api_key,
-    )
-    if jiangsu_fuel_alert is not None and jiangsu_fuel_alert.forecast_method == "schedule_only":
-        _record_quality_alert(
-            "油价预告方向降级：新闻预测与国际原油代理均不可用，" "已保证显示调价时间和方向待更新。"
-        )
+    buffett_bundle = None
+    jiangsu_fuel_alert = None
 
     logger.info("collect.sentiment")
     sentiment_bundle = budget.call(sentiment.fetch_all,
@@ -599,34 +584,9 @@ def main() -> int:
             f"候选核验拒绝 {len(frontier_report.content_rejections)}。"
         )
 
-    logger.info("processors.thesis")
     judgment_audit = {}
     judgment_error = None
-    try:
-        judgment_sources = thesis_renderer.publication_sources(
-            company_news=None if company_news_fallback_note or company_news_silence_note else company_news_summary,
-            macro_news=None if macro_news_fallback_note or macro_news_silence_note else macro_news_summary,
-            figure_summaries=figure_summaries if fig_bundles else [],
-            frontier_labs_events=[] if frontier_labs_fallback_note else frontier_labs_items[:2],
-        )
-        judgment_section = thesis_renderer.build_judgment_section(
-            sources=judgment_sources, today=now_bj.date(),
-            history=thesis_renderer.load_publications(_STATE_DIR), selection_audit=judgment_audit,
-        )
-        judgment_section = thesis_renderer.validate_publication(
-            judgment_section, sources=judgment_sources, today=now_bj.date(),
-        )
-    except Exception as exc:  # noqa: BLE001 — 任何 thesis 步骤失败都降级到无 judgment_section
-        # 与项目其他异常处理对齐:不用 exc_info=True / logger.exception,因 OpenAI SDK 异常
-        # traceback 可能带请求 url 或 header 痕迹;只记 type + 截断后的 str。
-        logger.warning(
-            "thesis.pipeline_failed exc_type=%s msg=%s",
-            type(exc).__name__,
-            str(exc)[:200],
-        )
-        _record_quality_alert("长期判断管线失败：已跳过本次判断更新。")
-        judgment_error = type(exc).__name__
-        judgment_section = None
+    judgment_section = None
 
     logger.info("processors.holdings_intro")
     holdings_intro_text = holdings_intro.write_intro(signals, client=llm, history=editorial_history)
@@ -880,10 +840,6 @@ def main() -> int:
     )
     delivery_progress(delivery)
     try:
-        thesis_renderer.commit_publications(judgment_section, _STATE_DIR, today=now_bj.date())
-    except Exception as exc:  # noqa: BLE001
-        _record_quality_alert(f"长期判断刊发记录保存失败：{type(exc).__name__}")
-    try:
         commit_published_values(
             valuation_displays,
             state_dir=_STATE_DIR,
@@ -933,11 +889,6 @@ def main() -> int:
         ))
     except Exception as exc:  # noqa: BLE001
         logger.warning("macro_news.commit_pushed_failed exc=%r", exc)
-
-    try:
-        buffett_13f.commit_pushed(buffett_13f_state_path, buffett_13f_pending_save)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("buffett_13f.commit_pushed_failed exc=%r", exc)
 
     logger.info("main.done  est_cost=¥%.4f", cost_cny)
     return 0

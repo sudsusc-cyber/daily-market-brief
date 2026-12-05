@@ -138,6 +138,9 @@ SHA-256：{document.content_hash or 'MISSING'}
 """
 
 
+FORMULA_INSTRUCTIONS = {ticker: rule for ticker, rule in FORMULA_INSTRUCTIONS.items() if ticker in POLICIES}
+
+
 def validate_instruction_coverage() -> None:
     if set(FORMULA_INSTRUCTIONS) != set(POLICIES):
         raise RuntimeError("逐公司估值说明与固定政策覆盖不一致")
