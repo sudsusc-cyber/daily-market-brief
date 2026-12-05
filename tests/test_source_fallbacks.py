@@ -15,7 +15,7 @@ from src.collectors import (
 )
 from src.collectors.company_news import CompanyNewsBundle, NewsItem
 from src.collectors.frontier_labs import FrontierLab
-from src.config import HOLDINGS
+from src.config import HOLDINGS, Holding
 
 _NOW = datetime(2026, 8, 17, 4, 0, tzinfo=UTC)
 
@@ -58,7 +58,7 @@ def test_us_company_news_falls_back_from_finnhub_to_google(monkeypatch) -> None:
 
 
 def test_hk_company_news_falls_back_from_google_to_finnhub(monkeypatch) -> None:
-    holding = next(item for item in HOLDINGS if item.ticker == "0700.HK")
+    holding = Holding("0700.HK", "腾讯控股", "tencent.com")
     monkeypatch.setattr(
         company_news,
         "_collect_via_google_news",

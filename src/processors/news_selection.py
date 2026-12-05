@@ -696,8 +696,18 @@ def frontier_candidate(item) -> bool:
         not _PRICE_EDITORIAL.search(title) or excerpt != title)
 
 
+def private_life_story(text: str) -> bool:
+    """Narrow gossip filter; ordinary corporate/security reports remain eligible."""
+    return bool(re.search(
+        r'\b(?:extramarital|extra-marital|marital affair|love affair|romantic affair|'
+        r'additional affairs|sexual relationship|private relationship|dating life|divorce proceedings)\b'
+        r'|婚外情|婚外恋|私生活|感情生活|私人恋情|离婚诉讼', text, re.I))
+
+
 def meaningful_quote(item) -> bool:
     text = plain_source(f"{item.title} {item.snippet or ''}")
+    if private_life_story(text):
+        return False
     # A named investor in a wealth-building pitch does not make the projected
     # returns their recent statement. Preserve actual allocation announcements.
     wealth = re.search(r'\bmake a fortune\b|如何.{0,12}(?:赚|攒到)', text, re.I)
@@ -721,6 +731,8 @@ def macro_candidate(item) -> bool:
     # Symbolic summit colour is not a market/policy development on its own.
     title = plain_source(item.title)
     text = title + ' ' + plain_source(getattr(item, 'summary', '') or '')
+    if private_life_story(text):
+        return False
     local_colour = re.search(r'\b(?:small .*town|village|locals|neighbou?rhood)\b|小镇|村庄|社区居民', title, re.I)
     crime = re.search(r'terror plot|murder|burglary|alleged plot|恐怖阴谋|谋杀|入室盗窃', text, re.I)
     wider_pattern = (r'sanctions?|trade|oil|shipping|supply|interest rates?|markets? (?:fall|drop|close)'

@@ -8,7 +8,8 @@ import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
-from src.config import HOLDINGS
+from src.config import HOLDINGS as ACTIVE_HOLDINGS
+from src.config import Holding
 from src.processors.news_selection import plain_source
 from src.processors.presentation_vocabulary import (
     _FINANCIAL_TERMS,
@@ -18,6 +19,10 @@ from src.processors.presentation_vocabulary import (
     _PUBLISHERS,
     COMPANY_DISPLAY_NAMES,
 )
+
+# Presentation replay must recognize companies removed from the live portfolio.
+HOLDINGS = [*ACTIVE_HOLDINGS, Holding("0700.HK", "腾讯控股", "tencent.com"),
+            Holding("9992.HK", "泡泡玛特", "popmart.com")]
 
 PRESENTATION_VERSION = 22
 # Exchange identifiers and listing suffixes are a grammar, independent of issuers.

@@ -40,7 +40,6 @@ BUY_STRATEGIES = (
     BuyStrategy("us_weekly", "美股 · 双线", ("MSFT", "GOOG", "AAPL", "BRK.B", "QQQM"), "120w", "200w"),
     BuyStrategy("us_daily_weekly", "美股 · 日周线", ("NVDA", "TSM"), "250d", "120w"),
     BuyStrategy("us_deep", "美股 · 单线", ("COST", "MA", "MCO", "KO", "LIN", "AXP"), None, "200w"),
-    BuyStrategy("hk_weekly", "港股 · 双线", ("0700.HK", "9992.HK"), "120w", "200w"),
 )
 
 
@@ -50,6 +49,10 @@ def buy_strategy(ticker: str) -> BuyStrategy:
     for strategy in BUY_STRATEGIES:
         if key in strategy.tickers:
             return strategy
+    # Keep old archived signals replayable without adding these tickers back
+    # to the active portfolio or its displayed groups.
+    if key in ("0700.HK", "9992.HK"):
+        return BuyStrategy("hk_weekly", "港股 · 双线", ("0700.HK", "9992.HK"), "120w", "200w")
     raise ValueError(f"未配置买入策略: {ticker}")
 
 
@@ -93,8 +96,6 @@ HOLDINGS: list[Holding] = [
     Holding("BRK.B", "Berkshire Hathaway B", "berkshirehathaway.com"),
     Holding("KO", "Coca-Cola", "coca-cola.com"),
     Holding("AXP", "American Express", "americanexpress.com"),
-    Holding("0700.HK", "腾讯控股", "tencent.com"),
-    Holding("9992.HK", "泡泡玛特", "popmart.com"),
     # 2026-06 新增:万事达 / 林德气体(均为美股,走 Finnhub + yfinance 通用路径)。
     # 追加在末尾——多个测试用 HOLDINGS[idx] 索引引用既有持仓,插入中间会破坏索引。
     Holding("MA", "Mastercard", "mastercard.com"),
