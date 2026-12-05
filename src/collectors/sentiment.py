@@ -5,7 +5,6 @@
   - CNN Fear & Greed:非官方 JSON 端点
   - VIX:CBOE 官方 historical JSON 主路径,yfinance 备路径(见 ADR-0013)
   - DXY:yfinance DX-Y.NYB
-  - Shiller PE:multpl.com 抓取
   - 高收益债利差:FRED BAMLH0A0HYM2
 
 放弃的两个(详见 ADR-0004):
@@ -86,7 +85,7 @@ class SentimentBundle:
 # Frequency rules concern observations, not HTTP success. FRED daily credit
 # series has a publication lag; Shiller's underlying earnings are monthly.
 _MAX_OBSERVATION_AGE = {"FREDHY": 7, "ShillerPE": 45, "DXY": 4}
-METRIC_NAMES = ("CNN Fear & Greed", "VIX", "DXY", "Shiller PE", "高收益债利差")
+METRIC_NAMES = ("CNN Fear & Greed", "VIX", "DXY", "高收益债利差")
 
 
 def _observation_day(raw) -> str:
@@ -545,7 +544,6 @@ def fetch_all(
         ("CNN Fear & Greed", "CNN", _fetch_cnn_fear_greed),
         ("VIX",       "VIX",        _fetch_vix_primary),
         ("DXY",       "DXY",        lambda: _fetch_simple_index("DX-Y.NYB", "DXY")),
-        ("Shiller PE", "ShillerPE", _fetch_shiller_pe),
         ("高收益债利差", "FREDHY", lambda: _fetch_fred_hy_spread(fred_api_key)),
     ]
     for label, cache_key, fn in fetchers:

@@ -224,15 +224,6 @@ def render_preview(*, inline_assets: bool = True) -> str:
                 delta=-0.1,
             ),
             SimpleNamespace(
-                name="Shiller PE",
-                unit="",
-                stale_from=None,
-                error=None,
-                current=25.0,
-                prior=25.0,
-                delta=0.0,
-            ),
-            SimpleNamespace(
                 name="DXY",
                 unit="",
                 stale_from=None,

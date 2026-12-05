@@ -231,10 +231,11 @@ class TestScoreSentiment:
 
     def test_core_satellite_weights_are_intentional(self) -> None:
         assert sum(_WEIGHTS.values()) == 1.0
-        assert _WEIGHTS["CNN Fear & Greed"] == 0.45
-        assert _WEIGHTS["VIX"] == 0.40
-        assert _WEIGHTS["Shiller PE"] == 0.02
-        assert round(_WEIGHTS["CNN Fear & Greed"] + _WEIGHTS["VIX"], 2) == 0.85
+        assert _WEIGHTS["CNN Fear & Greed"] == 0.45 / 0.98
+        assert _WEIGHTS["VIX"] == 0.40 / 0.98
+        assert "Shiller PE" not in _WEIGHTS
+        assert _WEIGHTS["高收益债利差"] == 0.08 / 0.98
+        assert _WEIGHTS["DXY"] == 0.05 / 0.98
 
     def _bundle(self, **vals) -> SentimentBundle:
         names = {
@@ -312,7 +313,7 @@ class TestScoreSentiment:
             fg=2.9, vix=52.33, hy=2.0, pe=32.63, dxy=102.96,
         ))
         assert out is not None
-        assert out["score"] == 12.2
+        assert out["score"] == 10.8
         assert out["verdict"] == "极度恐慌"
 
     def test_real_greed_observation_reaches_extreme_even_with_opposing_credit(self) -> None:
@@ -356,8 +357,7 @@ class TestScoreSentiment:
         assert "只写一句完整中文总结" in _TASK_INSTRUCTION
         assert "不得拆成第二句" in _TASK_INSTRUCTION
         assert "2-3 句" not in _TASK_INSTRUCTION
-        assert "Shiller PE 是慢变量" in _TASK_INSTRUCTION
-        assert "不得作为每日情绪判断的主论据" in _TASK_INSTRUCTION
+        assert "Shiller PE" not in _TASK_INSTRUCTION
         assert "DXY 只能作为辅助印证" in _TASK_INSTRUCTION
         assert "不得写\"历史极值\"" in _TASK_INSTRUCTION
 

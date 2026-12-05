@@ -41,7 +41,7 @@ def item(row, ticker=None):
 
 def test_actual_resend_keeps_temperature_and_reports_transport_quality():
     old,new=bundle('36519910922'),bundle('36522465039')
-    assert score_sentiment(old)['score']==score_sentiment(new)['score']==53.4
+    assert score_sentiment(old)['score']==score_sentiment(new)['score']==52.6
     before=score_sentiment(old)
     old.metrics[0].stale_from='2026-09-28'
     after=score_sentiment(old)

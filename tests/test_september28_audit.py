@@ -88,7 +88,7 @@ def test_timeout_keeps_all_expected_observations_in_denominator():
                             expected_tickers=[], news={}, expected_prices=[h.ticker for h in HOLDINGS],
                             expected_metrics=METRIC_NAMES)
     assert report["counts"]["missing"] == len(HOLDINGS) + len(METRIC_NAMES)
-    assert len(report["observations"]) == 20
+    assert len(report["observations"]) == len(HOLDINGS) + len(METRIC_NAMES)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), True])
