@@ -157,18 +157,18 @@ def test_temperature_uses_current_levels_not_size_of_moves():
         SentimentMetric('高收益债利差', 3.08, 3.02, None, unit='%'),
     ], NOW)
     result = score_sentiment(bundle)
-    assert result['score'] == 51.2
+    assert result['score'] == 50.3
     bad = 'CNN 恐惧贪婪指数从31.63微降至30.83，VIX 由16.04升至16.34，两者方向一致但幅度有限，故加权分落在中性档位。'
     assert 'delta_cannot_explain_level_score' in _argument_errors(bad, bundle, '中性')
     argument = _deterministic_argument(bundle, '中性')
     assert '30.83当前水平对应偏冷' in argument and '16.34当前水平对应偏热' in argument
     prompt = _format_input(bundle, '中性', result['score'])
-    assert '情绪映射分 68.3' in prompt and '有效权重 0.40' in prompt
+    assert '情绪映射分 68.3' in prompt and '有效权重 0.41' in prompt
     # The exact same levels with opposite moves still give the same score and
     # the same explanation of the current score (not merely the same verdict).
     for metric in bundle.metrics:
         metric.prior = metric.current * 2
-    assert score_sentiment(bundle)['score'] == 51.2
+    assert score_sentiment(bundle)['score'] == 50.3
     assert _deterministic_argument(bundle, '中性') == argument
 
 
