@@ -73,6 +73,10 @@ FIGURES: list[tuple[str, str, str, str]] = [
     ("Christophe Fouquet", '"Christophe Fouquet" ASML',  "en", "Christophe Fouquet"),
     ("纳德拉",   '"Satya Nadella" Microsoft',            "en", "Satya Nadella"),
     ("皮叉",     '"Sundar Pichai" Google OR Alphabet',   "en", "Sundar Pichai"),
+    ("约翰·特努斯", '"John Ternus" Apple',                "en", "John Ternus"),
+    ("蒂姆·库克", '"Tim Cook" Apple',                    "en", "Tim Cook"),
+    ("罗恩·瓦克里斯", '"Ron Vachris" Costco',            "en", "Ron Vachris"),
+    ("迈克尔·米巴赫", '"Michael Miebach" Mastercard',    "en", "Michael Miebach"),
     # P0(续)
     ("阿贝尔",   '"Greg Abel" Berkshire',                "en", "Greg Abel"),
     # P2
@@ -80,6 +84,8 @@ FIGURES: list[tuple[str, str, str, str]] = [
     ("Dario Amodei", '"Dario Amodei" Anthropic',         "en", "Dario Amodei"),
     ("哈萨比斯", '"Demis Hassabis" DeepMind',            "en", "Demis Hassabis"),
     ("但斌",     '"但斌"',                                 "zh", "Dan Bin"),   # 东方港湾董事长
+    ("霍华德·马克斯", '"Howard Marks" Oaktree',          "en", "Howard Marks"),
+    ("杰米·戴蒙", '"Jamie Dimon" JPMorgan',              "en", "Jamie Dimon"),
 ]
 
 # Google News 报错时，用 Finnhub 公司新闻作独立供应商备份。
@@ -98,6 +104,11 @@ _FINNHUB_FALLBACK_TICKERS: dict[str, str] = {
     "奥特曼": "MSFT",
     "Dario Amodei": "GOOGL",
     "哈萨比斯": "GOOGL",
+    "约翰·特努斯": "AAPL",
+    "蒂姆·库克": "AAPL",
+    "罗恩·瓦克里斯": "COST",
+    "迈克尔·米巴赫": "MA",
+    "杰米·戴蒙": "JPM",
 }
 
 _FINNHUB_FALLBACK_ALIASES: dict[str, tuple[str, ...]] = {
@@ -113,6 +124,12 @@ _FINNHUB_FALLBACK_ALIASES: dict[str, tuple[str, ...]] = {
     "奥特曼": ("Sam Altman", "Altman"),
     "Dario Amodei": ("Dario Amodei", "Amodei"),
     "哈萨比斯": ("Demis Hassabis", "Hassabis"),
+    "约翰·特努斯": ("John Ternus", "Ternus"),
+    "蒂姆·库克": ("Tim Cook", "Cook"),
+    "罗恩·瓦克里斯": ("Ron Vachris", "Vachris"),
+    "迈克尔·米巴赫": ("Michael Miebach", "Miebach"),
+    "霍华德·马克斯": ("Howard Marks", "Marks"),
+    "杰米·戴蒙": ("Jamie Dimon", "Dimon"),
 }
 
 # 规则筛选动词:英文 + 中文双语,任一命中即视为候选

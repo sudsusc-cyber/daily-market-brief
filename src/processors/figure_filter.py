@@ -646,11 +646,17 @@ _FIGURE_PRIORITY: dict[str, int] = {
     "Christophe Fouquet": 1,
     "纳德拉": 1, "Satya Nadella": 1,
     "皮叉": 1, "Sundar Pichai": 1,
+    "约翰·特努斯": 1, "John Ternus": 1,
+    "蒂姆·库克": 1, "Tim Cook": 1,
+    "罗恩·瓦克里斯": 1, "Ron Vachris": 1,
+    "迈克尔·米巴赫": 1, "Michael Miebach": 1,
     # P2
     "奥特曼": 2, "Sam Altman": 2,
     "Dario Amodei": 2,
     "哈萨比斯": 2, "Demis Hassabis": 2,
     "但斌": 2, "Dan Bin": 2,
+    "霍华德·马克斯": 2, "Howard Marks": 2,
+    "杰米·戴蒙": 2, "Jamie Dimon": 2,
 }
 
 # 来源权威度:数字越小越权威,官方源 = 0,未知来源 = 5
