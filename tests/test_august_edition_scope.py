@@ -7,6 +7,7 @@ from scripts.preview_email import _build_mock_signals
 from src.config import COMPANY_HOLDINGS, HOLDINGS
 from src.processors import august_intro
 from src.renderer.render import render_email
+from src.valuation.models import ValuationDisplay
 from src.valuation.policy import POLICIES
 
 
@@ -39,3 +40,12 @@ def test_august_intro_uses_original_style_and_current_signals():
             return SimpleNamespace(text='时间让投资者看清企业，也让判断沉淀。', error=None)
 
     assert august_intro.write_intro(_build_mock_signals(), client=Client()).startswith('时间')
+
+
+def test_fair_value_column_is_omitted_even_if_old_caller_supplies_values():
+    html = render_email(signals=_build_mock_signals(), generated_at=datetime(2026, 8, 5, tzinfo=UTC),
+                        valuations={'MSFT': ValuationDisplay(ticker='MSFT', status='current',
+                                                            intrinsic_value=600, implied_return=.2)})
+    text = BeautifulSoup(html, 'html.parser').get_text(' ', strip=True)
+    assert '公允价值' not in text and 'IRR' not in text and '600.00' not in text
+    assert not BeautifulSoup(html, 'html.parser').select('.holding-valuation')

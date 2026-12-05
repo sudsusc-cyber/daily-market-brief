@@ -83,6 +83,9 @@ from src.valuation.service import (
 
 logger = logging.getLogger(__name__)
 
+# The edition no longer has a fair-value column, so skip its source pipeline.
+_EDITION_VALUATIONS_ENABLED = False
+
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _LOGOS_DIR = _PROJECT_ROOT / "assets" / "logos"
 _STATE_DIR = _PROJECT_ROOT / "state"
@@ -272,7 +275,7 @@ def main() -> int:
     llm = LLMClient(
         api_key=settings.deepseek_api_key,
         model=deepseek_model,
-        total_timeout_seconds=720.0 if settings.valuation_enabled else 480.0,
+        total_timeout_seconds=480.0,
         wall_timeout_seconds=llm_wall_timeout_seconds(),
     )
 
@@ -364,7 +367,7 @@ def main() -> int:
             ),
         )
 
-    if settings.valuation_enabled:
+    if _EDITION_VALUATIONS_ENABLED:
         qqqm_signal = next(
             (signal for signal in signals if signal.holding.ticker == "QQQM" and signal.last_close),
             None,
@@ -602,7 +605,7 @@ def main() -> int:
     logger.info("render")
     # 发送前第二遍检查，封住“第一遍检查后、邮件渲染前发布新财报”的竞态窗口；
     # Morningstar 在真实晚时点重读；旧的自算模型仍只复核财报编号。
-    if settings.valuation_enabled:
+    if _EDITION_VALUATIONS_ENABLED:
         if qqqm_signal is not None and (qqqm_display is None or qqqm_display.status != "current"):
             logger.info("valuation.qqqm_final_retry")
             first_qqqm = qqqm_display
@@ -747,7 +750,7 @@ def main() -> int:
                                                 for summary in figure_results if summary.verification_audit},
                         "figure_failure_kinds": {summary.person: summary.failure_kind
                                                  for summary in figure_results if summary.failure_kind}},
-        expected_tickers=[holding.ticker for holding in HOLDINGS] if settings.valuation_enabled else [],
+        expected_tickers=[],
         expected_prices=[holding.ticker for holding in HOLDINGS],
         expected_metrics=sentiment.METRIC_NAMES,
         section_health={
