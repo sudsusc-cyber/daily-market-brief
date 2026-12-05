@@ -33,12 +33,11 @@ _ARGUMENT_FALLBACK = "指标仍按确定性规则计算，文字说明本期从�
 
 _WEIGHTS: dict[str, float] = {
     # 核心层85%:直接反映美股市场情绪与 30 天隐含波动率。
-    "CNN Fear & Greed": 0.45,
-    "VIX": 0.40,
+    "CNN Fear & Greed": 0.45 / 0.98,
+    "VIX": 0.40 / 0.98,
     # 辅助层15%:用于交叉验证,不得单独决定当日情绪。
-    "高收益债利差": 0.08,
-    "DXY": 0.05,
-    "Shiller PE": 0.02,
+    "高收益债利差": 0.08 / 0.98,
+    "DXY": 0.05 / 0.98,
 }
 
 _PRIMARY_METRICS = frozenset({"CNN Fear & Greed", "VIX"})
@@ -229,15 +228,13 @@ def one_sentence_summary(value: object) -> str:
     return text
 
 _TASK_INSTRUCTION = """\
-任务:依据当前水平映射分及权重解释综合档位，变化只描述走势、不能解释总分。基于下列 5 个情绪指标的"当前值 / 上期值 / 变化",**给定固定档位**写 argument(一句中文总结)。
+任务:依据当前水平映射分及权重解释综合档位，变化只描述走势、不能解释总分。基于下列 4 个情绪指标的"当前值 / 上期值 / 变化",**给定固定档位**写 argument(一句中文总结)。
 
 档位由确定性加权算法已经决定,你**不得**改变它。你的工作是:
 - 只写一句完整中文总结,建议 35-60 个汉字,句末使用句号;不得拆成第二句
 - 在这一句话中解释为什么算法会落到这个档位,引用关键指标的具体数字与方向
 - 最多引用两个指标，优先选 CNN 与 VIX；高收益债利差、DXY 只能作为辅助印证，不要逐项复述。用 CNN 简称避免篇幅膨胀
-- Shiller PE 是慢变量,只能作为长期估值背景轻轻带过;除非它有显著日度变化,不得作为每日情绪判断的主论据
 - 没有真实历史分位/区间数据时,不得写"历史极值""历史高位""极端估值""接近泡沫"等绝对化表述
-- 无需谈及 Shiller PE 的长期含义；这是短情绪说明，不是估值评论
 - 只解释指标与固定档位，不推导 DCA 触发概率、加仓减仓或现金比例；每个数字所在分句须写明指标名和当前/上期/变化角色，不复述总分
 - 不要写"今日"等时间副词,直接陈述
 - 不要 AI 腔,不要"让我们"；不向读者解释指标变化是否参与评分等实现细节
@@ -258,9 +255,11 @@ def _format_input(b: SentimentBundle, fixed_verdict: str, score: float) -> str:
     lines: list[str] = [
         f"已固定档位:今日情绪 · {fixed_verdict}(加权分:{score:.1f}/100)",
         "",
-        "5 指标明细:",
+        "4 指标明细:",
     ]
     for m in b.metrics:
+        if m.name not in _WEIGHTS:
+            continue
         if m.error:
             lines.append(f"- {m.name}: 数据获取失败 ({m.error})")
             continue
@@ -368,7 +367,7 @@ def _argument_errors(text: str, bundle: SentimentBundle, verdict: str) -> list[s
         references = sorted((m.start(), name) for name, alias in aliases.items()
                             for m in re.finditer(alias, previous, re.I))
         names = list(dict.fromkeys(name for _, name in reversed(references)))[:{'两': 2, '三': 3}[match[1]]]
-        if len(names) != {'两': 2, '三': 3}[match[1]] or abs(float(match[2]) - sum(weights.get(n, 0) for n in names)) > .001:
+        if len(names) != {'两': 2, '三': 3}[match[1]] or abs(float(match[2]) - sum(weights.get(n, 0) for n in names)) > .0051:
             errors.append('unsupported_weight')
         return match[1] + '者权重合计'
     text = re.sub(r'(两|三)者权重合计\s*(\d+(?:\.\d+)?)', combined_weight, text)
@@ -381,7 +380,7 @@ def _argument_errors(text: str, bundle: SentimentBundle, verdict: str) -> list[s
             names = [m.name for m in bundle.metrics if re.search(aliases.get(m.name, r"(?!)"), clause, re.I)]
             if not names and last_metric and re.fullmatch(r'\s*权重(?:为|是)?\s*\d+(?:\.\d+)?\s*', clause):
                 names = [last_metric]
-            if len(names) != 1 or abs(float(weight_match[1]) - weights.get(names[0], -1)) > .001:
+            if len(names) != 1 or abs(float(weight_match[1]) - weights.get(names[0], -1)) > .0051:
                 errors.append('unsupported_weight')
             clause = clause[:weight_match.start()] + clause[weight_match.end():]
         numbers = re.findall(r"[+-]?\d+(?:\.\d+)?", clause)

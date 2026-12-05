@@ -268,7 +268,7 @@ def test_run_success_is_not_a_delivery_receipt(monkeypatch, conclusion, confirme
 
 
 @pytest.mark.parametrize("broken,expected", [("_fetch_cnn_fear_greed", "CNN Fear & Greed"),
-    ("_fetch_shiller_pe", "Shiller PE"), ("_fetch_fred_hy_spread", "高收益债利差")])
+    ("_fetch_fred_hy_spread", "高收益债利差")])
 def test_exception_cache_recovery_retains_scoring_identity(monkeypatch, tmp_path, broken, expected):
     def metric(name, value):
         return sentiment.SentimentMetric(name, value, value, None, observed_at="2026-09-03", source="fixture")

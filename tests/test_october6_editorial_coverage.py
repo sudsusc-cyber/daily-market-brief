@@ -178,13 +178,13 @@ def sentiment():
 
 def test_sentiment_move_context_and_verified_computed_roles_are_not_false_rejections():
     bundle = sentiment()
-    assert score_sentiment(bundle)['score'] == 58.3
-    text = 'CNN 从31.17回升至43.14，VIX 由15.31微升至15.52，两者权重合计0.85；按当前水平计算，加权分为58.3，整体中性。'
+    assert score_sentiment(bundle)['score'] == 57.5
+    text = 'CNN 从31.17回升至43.14，VIX 由15.31微升至15.52，两者权重合计0.87；按当前水平计算，加权分为57.5，整体中性。'
     assert not _argument_errors(text, bundle, '中性')
-    assert 'unsupported_weight' in _argument_errors(text.replace('0.85', '0.95'), bundle, '中性')
-    assert 'unsupported_computed_number' in _argument_errors(text.replace('58.3', '68.3'), bundle, '中性')
+    assert 'unsupported_weight' in _argument_errors(text.replace('0.87', '0.95'), bundle, '中性')
+    assert 'unsupported_computed_number' in _argument_errors(text.replace('57.5', '68.3'), bundle, '中性')
     assert 'wrong_prior_value' in _argument_errors(text.replace('31.17', '31.27'), bundle, '中性')
-    assert 'delta_cannot_explain_level_score' in _argument_errors('CNN 回升11.97，VIX 微升0.21，因此加权分为58.3，整体中性。', bundle, '中性')
+    assert 'delta_cannot_explain_level_score' in _argument_errors('CNN 回升11.97，VIX 微升0.21，因此加权分为57.5，整体中性。', bundle, '中性')
 
 
 def test_quality_distinguishes_user_provided_date_from_source_observation():
