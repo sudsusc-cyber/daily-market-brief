@@ -84,10 +84,10 @@ def test_joint_fact_has_one_row_and_preserves_both_company_labels():
 
 def test_sentiment_valid_computed_roles_and_wrong_roles():
     bundle = SentimentBundle(fetched_at=NOW,metrics=[SentimentMetric('CNN Fear & Greed',31.1714285714286,28.0857142857143,None), SentimentMetric('VIX',15.31,16.39,None), SentimentMetric('DXY',101.93,102.10,None), SentimentMetric('Shiller PE',41.38,None,None), SentimentMetric('高收益债利差',3.24,3.12,None,unit='%')])
-    argument = 'CNN 处于 31.17 的恐惧区间、权重 0.45，VIX 为 15.31、权重 0.40，两者一低一高相互抵消，加权后落在 53.0 的中性档位。'
+    argument = 'CNN 处于 31.17 的恐惧区间、权重 0.46，VIX 为 15.31、权重 0.41，两者一低一高相互抵消，加权后落在 52.2 的中性档位。'
     assert not _argument_errors(argument,bundle,'中性')
-    assert _argument_errors(argument.replace('0.45','0.95'),bundle,'中性')
-    assert _argument_errors(argument.replace('53.0','83.0'),bundle,'中性')
+    assert _argument_errors(argument.replace('0.46','0.95'),bundle,'中性')
+    assert _argument_errors(argument.replace('52.2','83.0'),bundle,'中性')
 
 
 @pytest.mark.parametrize('text', ['指标变化不参与评分。', '市场情绪中性，指标变化不参与评分。', '市场情绪中性。指标变化不参与评分。'])
