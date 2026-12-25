@@ -230,7 +230,7 @@ def _fetch_cnn_fear_greed() -> SentimentMetric:
 _CBOE_VIX_URL = "https://cdn.cboe.com/api/global/delayed_quotes/charts/historical/_VIX.json"
 
 
-@retry(max_attempts=3, base_delay=1.5)
+@retry(max_attempts=3, base_delay=1.5, exceptions=(requests.RequestException, RuntimeError, OSError))
 def _fetch_cboe_vix() -> tuple[float, float | None]:
     """从 CBOE historical JSON 拉 ^VIX 最近两个交易日 close。
 
@@ -269,7 +269,7 @@ def _fetch_yfinance_close(ticker: str, period: str = "2mo") -> list[float]:
                          source=f"yfinance:{ticker}", key="VIX")
 
 
-@retry(max_attempts=3, base_delay=2.0, backoff=2.5)
+@retry(max_attempts=3, base_delay=2.0, backoff=2.5, exceptions=(requests.RequestException, RuntimeError, OSError))
 def _fetch_yahoo_chart_close(ticker: str, period: str = "2mo") -> list[float]:
     """yfinance 包/cookie 链路故障时的 Yahoo Chart JSON 备路径。"""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"

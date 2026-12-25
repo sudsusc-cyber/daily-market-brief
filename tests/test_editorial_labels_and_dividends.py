@@ -28,7 +28,14 @@ def test_real_company_candidate_path_rejects_thin_commentary():
     assert not company_candidate(item,'MSFT')
 
 
-@pytest.mark.parametrize('label,zh', [('FULL INTERVIEW','完整采访'),('EXCLUSIVE REPORT','独家报道'),('LIVE COVERAGE','现场报道'),('BREAKING NEWS','突发新闻')])
+@pytest.mark.parametrize('label,zh', [
+    ('FULL INTERVIEW', '完整采访'),
+    ('EXCLUSIVE REPORT', '独家报道'),
+    ('LIVE COVERAGE', '现场报道'),
+    ('BREAKING NEWS', '突发新闻'),
+    ('BREAKING', '突发'),
+    ('JUST IN', '最新消息'),
+])
 def test_editorial_format_label_is_translatable_but_model_identifier_is_not(label,zh):
     original = f'{label}: Acme says AGI is already here.'
     translated = f'{zh}：Acme 称 AGI 已经到来。'
@@ -38,6 +45,12 @@ def test_editorial_format_label_is_translatable_but_model_identifier_is_not(labe
 
 def test_label_words_in_entity_position_are_still_protected():
     assert 'identifier:FULL' in translation_errors('FULL announces a new model.', 'Acme 宣布一个新模型。')
+    assert 'identifier:JUST' in translation_errors('JUST announces a new model.', 'Acme 宣布一个新模型。')
+
+
+def test_uae_entity_localization_is_accepted_and_verified():
+    assert not translation_errors('UAE invests in AI chips.', '阿联酋投资 AI 芯片。')
+    assert 'entity:UAE' in translation_errors('UAE invests in AI chips.', '沙特投资 AI 芯片。')
 
 
 def test_media_credit_cleanup_retains_an_exact_verifiable_source_span():
