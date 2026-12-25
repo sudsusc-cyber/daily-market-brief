@@ -91,6 +91,25 @@ def test_cboe_vix_raises_on_empty(monkeypatch) -> None:
         _fetch_cboe_vix()
 
 
+def test_cboe_vix_does_not_retry_on_stale_observation_date(monkeypatch) -> None:
+    calls = {"n": 0}
+    payload = {
+        "data": [
+            {"date": "2026-05-05", "close": "17.0"},
+            {"date": "2026-05-06", "close": "16.99"},
+        ],
+    }
+
+    def fake_get(*_a, **_kw):
+        calls["n"] += 1
+        return _FakeResp(payload)
+
+    monkeypatch.setattr(sentiment.requests, "get", fake_get)
+    with pytest.raises(ValueError, match="来源观测不是最近已收盘交易日"):
+        _fetch_cboe_vix()
+    assert calls["n"] == 1
+
+
 # ─── _with_last_good ─────────────────────────────────────────────
 
 
