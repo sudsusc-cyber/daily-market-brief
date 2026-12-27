@@ -56,7 +56,7 @@ def test_latin_ticker_keeps_spacing_before_chinese_note():
     assert result['items'] == ['EXAMPLE 沿用 2026-08-21 报告值']
 
 
-def test_email_shows_report_date_once_and_keeps_value_status_and_escaping():
+def test_report_date_is_compacted_and_legacy_notes_never_enter_daily_html():
     from scripts.preview_email import _build_mock_signals
 
     value = display('泡泡玛特沿用 2026-08-21 报告目标价（最新报告本次未确认）；'
@@ -65,9 +65,8 @@ def test_email_shows_report_date_once_and_keeps_value_status_and_escaping():
     html = render_email(signals=_build_mock_signals(), generated_at=datetime(2026, 10, 4, tzinfo=UTC),
                         valuations={'9992.HK': value})
     text = BeautifulSoup(html, 'html.parser').get_text()
-    assert text.count('2026-08-21') == 1
-    assert '泡泡玛特为大摩目标价，非晨星' in text
-    assert '最新报告本次未确认；来源分歧' in text
-    assert '203.00' in text
+    notes = '；'.join(valuation_notes({'9992.HK': value})['items'])
+    assert notes.count('2026-08-21') == 1 and '最新报告本次未确认；来源分歧' in notes
+    assert '泡泡玛特' not in text and '203.00' not in text and 'bad()' not in text
     assert 'T15:05:00+08:00' not in text
     assert '<script>' not in html

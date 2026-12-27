@@ -179,12 +179,12 @@ def test_tier3_returns_fallback_path():
 
 def test_tier3_fallback_file_exists():
     """本地兜底必须是真实 2:1 图片，否则 height:auto 会退回窄幅显示。"""
-    from PIL import Image
+    import pyvips
 
     assert _FALLBACK_IMAGE.exists(), f"{_FALLBACK_IMAGE} 缺失"
     assert _FALLBACK_IMAGE.stat().st_size > 0
-    with Image.open(_FALLBACK_IMAGE) as image:
-        assert image.size == (1280, 640)
+    image = pyvips.Image.new_from_file(str(_FALLBACK_IMAGE)).copy_memory()
+    assert (image.width, image.height) == (1280, 640)
 
 
 # ─────────────────────────  pick_header_image  ───────────────────────

@@ -306,9 +306,9 @@ def test_adjustment_day_alert_survives_until_beijing_midnight(monkeypatch, insta
         assert alert is not None
         assert alert.adjustment_date == date(2026, 9, 24)
         assert alert.days_until == (alert.adjustment_date - now_bj.date()).days
-        assert '预计 9 月 24 日 24 时下调' in html
-        assert '92 号约 -0.18 元/升' in html
-        assert '媒体预测' in html
+        assert alert.direction == '下调' and alert.forecast_method == 'news'
+        assert '92 号约 -0.18 元/升' in alert.detail
+        assert '油价预告' not in html and alert.detail not in html
     else:
         assert alert is None
         assert '油价预告' not in html
@@ -334,5 +334,7 @@ def test_adjustment_day_keeps_fallback_alert_when_news_fails(monkeypatch, method
     assert alert.forecast_method == method
     html = render_email(signals=[], generated_at=datetime(2026, 9, 24, 7, tzinfo=BEIJING),
                         jiangsu_fuel_alert=alert)
-    assert '9 月 24 日 24 时' in html
-    assert ('模型代理' if method == 'crude_proxy' else '涨跌方向与幅度待更新') in html
+    assert alert.adjustment_date == date(2026, 9, 24)
+    assert alert.direction == ('下调' if method == 'crude_proxy' else '待定')
+    assert alert.detail == ('预计下调，具体幅度待更新' if method == 'crude_proxy' else '涨跌方向与幅度待更新')
+    assert '油价预告' not in html and alert.detail not in html

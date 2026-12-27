@@ -226,8 +226,13 @@ def test_all_visible_sections_bind_to_their_own_source():
 def test_render_includes_fact_and_source_but_escapes_untrusted_source_text():
     from datetime import UTC, datetime
 
-    obj = source()
+    from src.collectors.company_news import NewsItem
+    from src.processors.news_summarizer import _rebuild_safe_summary
+
+    item = NewsItem(FACT, datetime(2026, 9, 26, tzinfo=UTC), "https://example.com/microsoft", "Reuters", holding_ticker="MSFT")
+    obj = _rebuild_safe_summary(f"<strong>微软</strong>——{FACT}[1]", [item])
     result = build(obj)
+    assert result and "基础设施投入的长期价值取决于资本回报" in result.items[0]["thesis"]
     html = render_email(
         signals=[],
         generated_at=datetime(2026, 9, 26, tzinfo=UTC),
@@ -235,7 +240,8 @@ def test_render_includes_fact_and_source_but_escapes_untrusted_source_text():
         judgment_section=result,
     )
     assert "本期依据（昨日动态）" not in html and "后续验证" not in html
-    assert "基础设施投入的长期价值取决于资本回报" in html
+    assert "基础设施投入的长期价值取决于资本回报" not in html
+    assert "海湾国家" in html
     assert html.count("https://example.com/microsoft") >= 2
     assert "主权资本" not in html
     malicious = deepcopy(result)

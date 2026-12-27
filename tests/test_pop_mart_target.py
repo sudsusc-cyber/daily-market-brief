@@ -219,9 +219,9 @@ def test_provider_failure_and_disk_failure_do_not_erase_target(tmp_path, monkeyp
 
 def test_main_service_excludes_pop_from_morningstar_without_llm(tmp_path, monkeypatch):
     from src.collectors.stocks import StockSignal
-    from src.config import HOLDINGS
+    from src.config import Holding
 
-    holding = next(row for row in HOLDINGS if row.ticker == "9992.HK")
+    holding = Holding("9992.HK", "泡泡玛特", "popmart.com")
     signal = StockSignal(holding=holding, last_close=140, sma_120=100, sma_200=80,
                          delta_120=.4, delta_200=.75, signal="NONE")
 
@@ -284,7 +284,7 @@ def test_new_discovered_but_unreadable_report_marks_retained_even_if_seed_readab
 
 
 @pytest.mark.parametrize("retained", [False, True])
-def test_email_keeps_numeric_cell_and_identifies_non_morningstar_exception(retained):
+def test_legacy_broker_target_keeps_provenance_but_is_not_in_daily_mail(retained):
     from bs4 import BeautifulSoup
 
     from scripts.preview_email import _build_mock_signals, _build_mock_valuations
@@ -295,14 +295,13 @@ def test_email_keeps_numeric_cell_and_identifies_non_morningstar_exception(retai
     valuations["9992.HK"] = target_display(observation(), price=140, retained=retained)
     html = render_email(signals=signals, generated_at=NOW, valuations=valuations)
     soup = BeautifulSoup(html, "html.parser")
-    cell = soup.select_one('[data-holding="9992.HK"] .holding-valuation')
-    assert cell.select_one('.holding-valuation-main').get_text(strip=True) == "203.00"
-    assert cell.select_one('.holding-implied-return').get_text(strip=True) == "IRR\xa045.0%"
-    assert "待更新" not in cell.get_text()
-    date_note = '' if retained else '（2026-08-21）'
-    assert f"其余个股 Morningstar；泡泡玛特为大摩目标价{date_note}，非晨星" in html
-    assert html.count('2026-08-21') == 1
-    assert ("最新报告本次未确认" in html) is retained
+    target = valuations["9992.HK"]
+    assert target.formula_id == "analyst_target_price_gap"
+    assert target.intrinsic_value == 203 and target.implied_return == pytest.approx(.45)
+    assert target.financial_as_of == "2026-08-21"
+    assert ("最新报告本次未确认" in (target.data_note or "")) is retained
+    assert not soup.select('[data-holding="9992.HK"], .holding-valuation')
+    assert "泡泡玛特" not in html and "2026-08-21" not in html
 
 
 def test_no_expiry_of_verified_estimate_during_long_outage(tmp_path):

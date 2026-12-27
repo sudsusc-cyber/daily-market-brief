@@ -26,7 +26,7 @@ NOW = datetime(2026, 9, 27, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("mode", ["outage", "budget_exhausted", "missing_quotes"])
-def test_all_15_values_survive_outage_and_render_in_one_mock_email(tmp_path, monkeypatch, mode):
+def test_all_configured_values_survive_outage_without_leaking_into_daily_mail(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(qqqm, "fetch_source_packet", lambda **_: None)
     monkeypatch.setattr("src.valuation.pop_mart.PopMartTargetProvider.fetch",
                         Mock(side_effect=TimeoutError("offline")))
@@ -49,17 +49,19 @@ def test_all_15_values_survive_outage_and_render_in_one_mock_email(tmp_path, mon
         displays, _ = prepare_valuation_displays(signals=signals, state_dir=tmp_path,
             config_dir=CONFIG, checked_at=NOW, morningstar_provider=provider, qqqm_display=q)
     assert set(displays) == {h.ticker for h in HOLDINGS}
-    assert len(displays) == 15
+    assert not {"0700.HK", "9992.HK"} & displays.keys()
     assert all(not v.is_pending and v.financial_as_of and v.source_url for v in displays.values())
     html = render_email(signals=signals, generated_at=NOW, valuations=displays)
     soup = BeautifulSoup(html, "html.parser")
     for holding in HOLDINGS:
         row = soup.select_one(f'tr[data-holding="{holding.ticker}"]')
-        assert row.select_one('.holding-valuation-main').get_text(strip=True)
-    assert "2026-09-25" in html and "2026-09-18" in html
+        assert row is not None and not row.select(".holding-valuation, .holding-implied-return")
+    assert displays["QQQM"].financial_as_of == "2026-09-25"
+    assert "2026-09-18" in displays["QQQM"].data_note
+    assert "公允价值" not in soup.get_text() and "IRR" not in html
     report = content_report(signals=[], valuations=displays, sentiment=None,
                             news={}, expected_tickers=[h.ticker for h in HOLDINGS])
-    assert report["counts"] == {"current_verified": 0, "carried": 15, "missing": 0, "conflict": 0}
+    assert report["counts"] == {"current_verified": 0, "carried": len(HOLDINGS), "missing": 0, "conflict": 0}
     smtp = MagicMock()
     smtp.__enter__.return_value = smtp
     smtp.sendmail.return_value = {}

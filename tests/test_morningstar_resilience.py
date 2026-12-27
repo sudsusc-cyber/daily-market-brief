@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from scripts.morningstar_cache import normalize
+from src.config import HOLDINGS
 from src.valuation.models import ValuationDisplay
 from src.valuation.morningstar import (
     SECURITIES,
@@ -54,11 +55,13 @@ def test_every_holding_survives_total_outage_with_dated_history(tmp_path, ticker
 def test_expired_outer_budget_can_restore_all_holdings_without_network(tmp_path):
     displays = cached_morningstar_displays(state_dir=tmp_path, config_dir=CONFIG,
                                           prices={}, checked_at=NOW)
-    assert set(displays) == set(SECURITIES)
-    assert all(not value.is_pending and value.data_note
-               for ticker, value in displays.items() if ticker != "9992.HK")
-    assert displays["9992.HK"].intrinsic_value == 203.0
-    assert displays["9992.HK"].formula_id == "analyst_target_price_gap"
+    assert set(displays) == {h.ticker for h in HOLDINGS if h.asset_type == "stock"}
+    assert all(not value.is_pending and value.data_note for value in displays.values())
+    # The historical target remains available only when explicitly requested.
+    historical = cached_morningstar_displays(state_dir=tmp_path, config_dir=CONFIG,
+                                            prices={"9992.HK": 140}, checked_at=NOW)
+    assert historical["9992.HK"].intrinsic_value == 203.0
+    assert historical["9992.HK"].formula_id == "analyst_target_price_gap"
 
 
 def test_same_day_timestamp_newest_wins_not_retrieval_time():

@@ -65,6 +65,10 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
     if exhausted:
         monkeypatch.setattr(main, "RuntimeBudget", lambda: RuntimeBudget(seconds=0))
     stock_call = MagicMock(return_value=[main.stocks.StockSignal(HOLDINGS[0], 500, 400, 300, .25, .667, "NONE")])
+    # 只在显式模拟旧估值流程时运行来源和超时测试。正常日报必须跳过它。
+    valuation_case = scenario == "valuation_timeout" or scenario.startswith("qqqm_retry")
+    if valuation_case:
+        monkeypatch.setattr(main, "_EDITION_VALUATIONS_ENABLED", True)
     qqqm_calls = []
     if scenario.startswith("qqqm_retry"):
         stock_call.return_value.append(main.stocks.StockSignal(HOLDINGS[-1], 300, 280, 240, .1, .2, "NONE"))
@@ -121,17 +125,18 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
             output = None
         llm.chat.return_value = SimpleNamespace(text=output, error="timeout")
     if scenario == "frontier_duplicate":
-        from src.processors.source_grounding import grounded_text
         macro_item = main.macro_news.MacroNewsItem(good.title, now, "https://example.com/macro", "Reuters")
         macro_bundles = [main.macro_news.MacroFeedBundle("Reuters", [macro_item])]
         monkeypatch.setattr(main.macro_news, "fetch_all", lambda *a, **k: (macro_bundles, {}))
-        text, evidence = grounded_text(good.title, [macro_item])
-        summary = main.macro_filter.MacroNewsSummary(text, [main.macro_filter.Footnote(1, macro_item.url, "Reuters")], evidence)
+        evidence = []
+        text, notes = main.macro_filter._rebuild_safe_html("<p>[1]</p>", [macro_item], evidence)
+        summary = main.macro_filter.MacroNewsSummary(text, notes, evidence)
+        assert main.EditionReview().accept("macro", summary)
         monkeypatch.setattr(main.macro_filter, "summarize", lambda *a, **k: summary)
     if scenario.startswith("figure_"):
         good = main.figures.FigureMention("黄仁勋明确表示将投资100亿美元建设数据中心。", "", now,
                                           "https://example.com/good", "Reuters")
-        bad = main.figures.FigureMention("Jensen said a cloud deal was announced", "", now,
+        bad = main.figures.FigureMention("Jensen Huang said a cloud deal was announced", "", now,
                                          "https://example.com/bad", "Reuters")
         items = [good, bad] if scenario == "figure_partial" else [bad]
         error = "RSS timeout" if scenario == "figure_source" else None
@@ -140,19 +145,21 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
         bundles = [main.figures.FigureBundle("黄仁勋", "Jensen Huang", "Jensen Huang", items, error)]
         pending_figures = {main.figures._content_hash("黄仁勋", row): now.isoformat() for row in items}
         monkeypatch.setattr(main.figures, "fetch_all", lambda *a, **k: (bundles, pending_figures))
-        output = "\n".join(f"▦ {i}: yes | score=5 | {good.title}" for i in range(1, len(items) + 1))
+        output = "\n".join(f"{i}: 5" for i in range(1, len(items) + 1))
         if scenario == "figure_silent":
             output = "▦ 1: no | score=2 | 普通更新"
         if scenario == "figure_processing":
             output = None
         llm.chat.return_value = SimpleNamespace(text=output, error="timeout")
-    monkeypatch.setattr(main.buffett_13f, "fetch", lambda **_: (None, None))
-    monkeypatch.setattr(main.jiangsu_fuel, "fetch", lambda **_: None)
+    filings = MagicMock(return_value=(None, None))
+    fuel = MagicMock(return_value=None)
+    monkeypatch.setattr(main.buffett_13f, "fetch", filings)
+    monkeypatch.setattr(main.jiangsu_fuel, "fetch", fuel)
     if scenario == "fuel_timeout":
         def fuel_timeout(**kwargs):
             kwargs["on_schedule"](main.jiangsu_fuel.schedule_only_alert(today=kwargs["today"]))
             raise StageTimeout()
-        monkeypatch.setattr(main.jiangsu_fuel, "fetch", fuel_timeout)
+        fuel.side_effect = fuel_timeout
     monkeypatch.setattr(main.sentiment, "fetch_all", lambda *a, **k: main.sentiment.SentimentBundle([], now))
     monkeypatch.setattr(main, "_translate_all_bundles", lambda **_: None)
     monkeypatch.setattr(main.news_summarizer, "summarize", lambda *a, **k: None)
@@ -165,11 +172,9 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
     publication_scenario = scenario in {"failed_delivery", "partial_delivery", "thesis_publication", "preview"}
     if publication_scenario:
         fact = "微软计划投资100亿美元建设云基础设施。"
-        row = dict(original_title=fact, original_summary="", excerpt=fact, output_text=fact,
-                   validated_text=fact, mode="source_extract", url="https://example.com/verified",
-                   published_at="2026-09-04", source_name="Reuters")
-        summary = SimpleNamespace(summary_html=fact, evidence=[row],
-                                  footnotes=[SimpleNamespace(index=1, url=row["url"], source="Reuters")])
+        source = company_news.NewsItem(fact, now, "https://example.com/verified", "Reuters", holding_ticker="MSFT")
+        summary = main.news_summarizer._rebuild_safe_summary(f"<strong>微软</strong>——{fact}[1]", [source])
+        assert summary and main.EditionReview().accept("company", summary)
         monkeypatch.setattr(main.news_summarizer, "summarize", lambda *a, **k: summary)
     intro = "持仓尚未出现既定买入信号。思想的分量，要在时间中慢慢衡量。" if scenario in {"intro_success", "failed_delivery", "preview"} else None
     monkeypatch.setattr(main.holdings_intro, "write_intro", lambda *a, **k: intro)
@@ -200,6 +205,10 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
         assert not (tmp_path / "published_editorial.json").exists()
         return
     assert main.main() == 0
+    fuel.assert_not_called()
+    filings.assert_not_called()
+    if not valuation_case:
+        assert not valuation_calls and not qqqm_calls
     manifest = json.loads(next((tmp_path / "audit").glob("*/manifest.json")).read_text())
     assert manifest["content"]["status"] == "degraded"
     health = manifest["content"]["section_health"]
@@ -228,16 +237,12 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
     assert len(sent) == 1
     if scenario.startswith("fuel_"):
         body = sent[0]["html_body"]
-        assert "油价预告" in body and "10 月 15 日 24 时" in body
-        assert "涨跌方向与幅度待更新" in body
-        assert "模型代理" not in body and "媒体预测" not in body
-        assert health["fuel"]["fallback"]
-        fuel_audit = manifest["content"]["section_details"]["fuel"]
-        assert fuel_audit["adjustment_date"] == "2026-10-15"
-        assert fuel_audit["forecast_method"] == "schedule_only"
-        assert fuel_audit["observed_at"] is fuel_audit["fetched_at"] is None
-        assert "油价" in manifest["content"]["section_details"]["stage_timeouts"]
-        assert "油价预告方向降级" in (tmp_path / "quality.txt").read_text()
+        assert "油价预告" not in body and "10 月 15 日 24 时" not in body
+        assert "涨跌方向与幅度待更新" not in body
+        assert not health["fuel"]["fallback"]
+        assert not manifest["content"]["section_details"].get("fuel")
+        assert "油价" not in manifest["content"]["section_details"]["stage_timeouts"]
+        assert "油价预告方向降级" not in (tmp_path / "quality.txt").read_text()
     if scenario.startswith("frontier_"):
         expected = {"frontier_silent": "silent", "frontier_source": "source_unavailable",
                     "frontier_rejected": "content_rejected", "frontier_partial": "partial",
@@ -302,13 +307,14 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
     assert "Microsoft source never published" not in sent[0]["html_body"]
     assert company_news._load_pushed_news(tmp_path / "pushed_company_news.json") == (previous if exhausted else {})
     if publication_scenario:
-        assert len(main.thesis_renderer.load_publications(tmp_path)) == 1
-        assert "基础设施投入的长期价值取决于资本回报" in sent[0]["html_body"]
-        manifest = json.loads(next((tmp_path / "audit").glob("*/manifest.json")).read_text())
-        assert len(manifest["content"]["judgment_mapping"]) == 1
-        assert manifest["content"]["judgment_mapping"][0]["evidence"]["excerpt"] == fact
+        assert not main.thesis_renderer.load_publications(tmp_path)
+        assert "基础设施投入的长期价值取决于资本回报" not in sent[0]["html_body"]
+        assert not manifest["content"]["judgment_mapping"]
+        assert fact.removeprefix("微软") in re.sub(r"\s", "", BeautifulSoup(sent[0]["html_body"], "html.parser").get_text())
+        assert manifest["content"]["summary_mapping"]["company"][0]["excerpt"] == fact
     if scenario == "valuation_timeout":
-        assert '>650.00</div>' in sent[0]["html_body"]
+        assert "估值复核" in manifest["content"]["section_details"]["stage_timeouts"]
+        assert '>650.00</div>' not in sent[0]["html_body"]
         assert '>600.00</div>' not in sent[0]["html_body"]
     if exhausted:
         for name, content in prior_files.items():
@@ -316,6 +322,6 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
         stock_call.assert_not_called()
         assert "取数超时" in sent[0]["html_body"]
         assert not valuation_calls
-    else:
+    elif valuation_case:
         assert len(valuation_calls) == 2
         assert valuation_calls[-1]["download_original"] is False

@@ -40,8 +40,8 @@ def test_deadline_keeps_known_window_without_publishing_partial_prediction(monke
     assert timeout_events()[-1]['reason'] == ('budget_exhausted' if exhausted else 'timeout')
     html = render_email(signals=[], generated_at=datetime.combine(day, datetime.min.time(), BEIJING),
                         jiangsu_fuel_alert=alert)
-    assert '油价预告' in html and f'{target.month} 月 {target.day} 日 24 时' in html
-    assert '涨跌方向与幅度待更新' in html
+    assert alert.detail == '涨跌方向与幅度待更新'
+    assert '油价预告' not in html and alert.detail not in html
     assert '媒体预测' not in html and '模型代理' not in html
 
 
@@ -84,7 +84,9 @@ def test_timeout_fallback_respects_beijing_effective_midnight(instant, visible):
     alert = _collect_fuel_alert(budget=RuntimeBudget(0), today=now.date(), fred_api_key='', on_timeout=lambda alert: alert)
     assert (alert is not None) == visible
     html = render_email(signals=[], generated_at=now, jiangsu_fuel_alert=alert)
-    assert ('油价预告' in html) == visible
+    if visible:
+        assert alert.days_until == 0 and alert.adjustment_date == now.date()
+    assert '油价预告' not in html
 
 
 def test_successful_verified_prediction_is_not_replaced_by_schedule(monkeypatch):

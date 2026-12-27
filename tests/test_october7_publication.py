@@ -95,17 +95,21 @@ def voice():
     return item
 
 
-def test_specific_reported_voice_survives_model_rejection_with_honest_date_label():
+@pytest.mark.parametrize("score", [3, 4])
+def test_reported_voice_requires_four_points_and_preserves_internal_date_basis(score):
     item = voice()
     client = SimpleNamespace(chat=lambda *a, **kw: SimpleNamespace(
-        text='▦ 1: no | score=3 | 普通行业观点', error=None))
+        text=f'1: {score}', error=None))
     result = filter_one(FigureBundle('黄仁勋', 'query', 'Jensen Huang', [item]), client=client)
-    assert result.items and result.items[0].score == 3
+    assert 'verified_statement_recovery' not in [r['phase'] for r in result.verification_audit]
+    if score == 3:
+        assert not result.items and not result.error
+        return
+    assert result.items and result.items[0].score == 4
     assert '发言日期未独立确认' in result.items[0].date_note
     row = result.items[0].evidence[0]
     assert row['speaker_attribution']['date_basis'] == 'recent_reporting'
     assert _verified_grounding_row(result.items[0], row)
-    assert 'verified_statement_recovery' in [r['phase'] for r in result.verification_audit]
 
 
 def test_recovery_does_not_override_low_scored_factual_or_editorial_rejection():

@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from src.collectors import company_news
 from src.collectors.company_news import CompanyNewsBundle, NewsItem
-from src.config import HOLDINGS
+from src.config import HOLDINGS, Holding
 
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
 
@@ -29,7 +29,7 @@ def _holding(ticker: str):
     for h in HOLDINGS:
         if h.ticker == ticker:
             return h
-    return HOLDINGS[0]
+    raise LookupError(ticker)
 
 
 # ─── _content_hash ─────────────────────────────────────────────
@@ -187,7 +187,7 @@ def test_commit_pushed_writes_state_file(tmp_path) -> None:
 
 
 def test_fetch_all_dedup_applies_to_hk_google_news(tmp_path, monkeypatch) -> None:
-    hk = _holding("0700.HK")
+    hk = Holding("0700.HK", "腾讯控股", "tencent.com")
     item = _item("腾讯控股 game approval", published_at=_NOW - timedelta(hours=2))
 
     monkeypatch.setattr(
