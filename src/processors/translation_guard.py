@@ -265,12 +265,18 @@ def _reported_name() -> re.Pattern:
     names = set(FULL_IDENTITIES) | {label.casefold() for label, _, _, _ in FIGURES}
     byline = "|".join(map(re.escape, sorted(names)))
     quote = r'(?:“[^”]+”|‘[^’]+’|"[^"]+"|\x27[^\x27]+\x27)(?:\s*[:,])?\s*'
+    # “...,” NAME says of TOPIC → NAME 在谈到 TOPIC 时表示，...
+    # Capture the topic instead of treating it as part of the speaker's name.
+    topic = (r"(?:当|在)?(?:谈到|谈及|提到|提及|说起|谈论|讨论|被问及|被问到|回应)"
+             r"[^，,。！？；：:]{1,90}?时\s*[,，]?\s*")
     # Try a leading byline first. A plain comma can introduce a trailing
     # credit only if no further claim follows it.
     return re.compile(
-        rf"^(?:{quote}|(?P<tail>[^,，:：。!?]+[,，]\s*)|[^,，:：。!?]+。\s*)??(?P<speaker>{byline})"
+        rf"^(?:{quote}|(?P<tail>[^,，:：。!?]+[,，]\s*)|[^,，:：。!?]+。\s*|(?P<front_topic>{topic}))??"
+        rf"(?P<speaker>{byline})"
         r"(?:\s+(?:says?|said|warns?|warned|notes?|noted|writes?|wrote|adds?|added|states?|stated)\b"
-        r"|\s*(?:称(?!赞|为|作)|表示|说(?!服|明|法)|警告|指出|写道|补充道|强调))"
+        rf"|\s*(?P<topic>{topic}|(?:就|针对|对于)[^，,。！？；：:]{{1,90}}?)?"
+        r"(?:称(?!赞|为|作)|表示|说(?!服|明|法)|警告|指出|写道|补充道|强调))"
         r"(?(tail)(?=\s*(?:[-–—|]|[。.]?$)))",
         re.I,
     )
@@ -319,7 +325,12 @@ def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
             from src.collectors.figures import _FINNHUB_FALLBACK_ALIASES
 
             raw_name = match['speaker'].strip()
-            claim = text[:match.start("speaker")] + ' ' + text[match.end():]
+            # Restore the original quote–topic order, keeping every entity in
+            # both spans. A topic must never swallow a reversed claim.
+            parts = match.groupdict()
+            prefix = "" if parts.get("front_topic") else text[:match.start("speaker")]
+            topic = parts.get("front_topic") or parts.get("topic") or ""
+            claim = " ".join((prefix, text[match.end():], topic))
             if formal_names and raw_name.casefold() in FULL_IDENTITIES:
                 return ["full:" + FULL_IDENTITIES[raw_name.casefold()], *_entity_order(claim)]
             # Full names must match a registered full alias, not just a surname.
