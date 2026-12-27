@@ -164,14 +164,39 @@ def _reaction_only(text: str, speaker: str) -> bool:
     )
 
 
+# A quotation may be one clause in a headline which also describes a
+# different person's investments. A score is not evidence for the omitted
+# subject of "but never bought …". Prefer a separate attributed sentence.
+_AMBIGUOUS_TRADE = re.compile(
+    r"\b(?:said|says|believes?|thinks?)\s+(?:that\s+)?"
+    r"(?-i:[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){1,3})\s+(?:is|was|has|had|would|could)\b"
+    r"[^.!?;]{1,180}\bbut\s+(?:(?:has|had|never|also|still|later|previously)\s+){0,3}"
+    r"(?:bought|sold|owned|held|purchased|acquired|invested in)\b", re.I,
+)
+_DEPENDENT_CLAIM = re.compile(
+    r"\b(?:said|says?|believes?|thinks?|expects?|warns?)\s+(?:that\s+)?"
+    r"(?:(?:[a-z]{2,}ing\s+)?(?:them|these|those)|[a-z]{2,}ing\s+it)\s+(?:is|are|will|would|may|might|could|can)\b", re.I,
+)
+
+
 def _voice_exclusion(item, text, person, person_en):
     """仅拦截明确的低信息原句，不要求所有判断都命中业务词。"""
     from src.collectors.figures import FIGURES
     from src.processors.speaker_attribution import _named_speech, _names
 
+    title = plain_source(item.title)
+    if _AMBIGUOUS_TRADE.search(text) and _named_speech(text, person, person_en):
+        return "ambiguous_trade_actor"
+    # Never assign a reporter's lead to the byline, or rescue the second
+    # sentence in isolation if its object exists only in that lead.
+    if match := _DEPENDENT_CLAIM.search(text):
+        parts = sentences(title)
+        if (len(parts) > 1 and not _named_speech(parts[0], person, person_en)
+                and any(match[0].casefold() in part.casefold() and _named_speech(part, person, person_en)
+                        for part in parts[1:])):
+            return "dependent_reported_claim"
     # 名言后拼接作者的选股意见不能证明新发言。即使摘要器只取了首句，
     # 也要核对完整标题；仅允许同源另有独立业务信息的本人发言。
-    title = plain_source(item.title)
     tail = _EDITORIAL_TAIL.search(title)
     if tail and _named_speech(title[:tail.start()], person, person_en):
         claim = _normalize(text)
@@ -583,6 +608,19 @@ def _parse_output_result(text: str, items: list[FigureMention], *, person='', pe
         if index not in duplicates and key not in seen_source_facts:
             unique.append(point)
             seen_source_facts.add(key)
+    # An exact same-day reprint cannot improve a verified statement. Keep
+    # the accepted source and its original score. Never copy evidence or a
+    # translation onto the other URL. Decisions are still kept in the audit.
+    if person and rejected_indexes and unique:
+        verified = {
+            _voice_copy_key(items[i - 1]) for i, point in kept if i not in duplicates
+            if any(row["excerpt"] == factual_excerpt(items[i - 1]) for row in point.evidence)
+        }
+        verified.discard(None)
+        rejected_indexes = {
+            index: reason for index, reason in rejected_indexes.items()
+            if reason != "translation_unavailable" or _voice_copy_key(items[index - 1]) not in verified
+        }
     return _FigureParseResult(
         items=unique,
         covered_indexes=set(index_counts),
@@ -615,13 +653,26 @@ class _PendingVoice:
     has_valid_item: bool = False
 
 
+def _voice_copy_key(item: FigureMention) -> tuple[date, str] | None:
+    day = _report_day(item)
+    excerpt = factual_excerpt(item)
+    return (day, excerpt) if day and excerpt else None
+
+
 def _retry_candidates(items, parsed):
     scores = {d["index"]: int(d["score"]) for d in parsed.decisions if d["verdict"] == "yes" and d["score"]}
-    return [
-        items[index - 1]
-        for index in sorted(parsed.rejected_indexes, key=lambda i: (-scores.get(i, 0), i))
-        if parsed.rejected_indexes[index] == "translation_unavailable"
-    ]
+    retry, seen = [], set()
+    for index in sorted(parsed.rejected_indexes, key=lambda i: (-scores.get(i, 0), i)):
+        if parsed.rejected_indexes[index] != "translation_unavailable":
+            continue
+        item = items[index - 1]
+        key = _voice_copy_key(item)
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        retry.append(item)
+    return retry
 
 
 def _recover_batch(groups: list[_PendingVoice], *, client, budget):
@@ -692,7 +743,7 @@ def _verified_commitment(bundle, items):
     return [], None
 
 
-def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _PendingVoice:
+def _score_window(bundle, qualified, *, client, history, first_failures, selection_budget=None) -> FigureSummary | _PendingVoice:
     """同一人物的一组材料只请求评分；完整的决定才允许后续补译。"""
     if not bundle.items:
         return FigureSummary(person=bundle.person, person_en=bundle.person_en, error=bundle.error)
@@ -717,12 +768,6 @@ def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _Pen
             {**publication_diagnostic(item), "reason": screened[id(item)]}
             for item in bundle.items if screened.get(id(item))
         ]
-    if not qualified:
-        evidence_gap = any(reason not in _SKIP_REVIEW for reason in screened.values())
-        return FigureSummary(person=bundle.person, person_en=bundle.person_en, error=bundle.error,
-                             verification_audit=[preselection], failure_kind="evidence" if evidence_gap else "")
-
-    payload = _format_input(qualified)
     last_error: str | None = None
     kept = []
     rejected = []
@@ -745,16 +790,37 @@ def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _Pen
                 continue
             point.text = '；'.join(dict.fromkeys(row['output_text'] for row in point.evidence))
             publishable.append(point)
-        errors = [redact_secrets(str(error))[:240] for error in [bundle.error, processing_error, *rejected] if error]
+        # 两个窗口都从 1 编号。只按同人、同日、同原句消除已核验的翻译失败，
+        # 不借用另一个链接的译文，也不从可能截断的诊断记录反推原句。
+        unresolved = rejected
+        if first_failures:
+            accepted = {(row["url"], row["excerpt"]) for point in publishable for row in point.evidence}
+            covered = {_voice_copy_key(item) for item in qualified if (item.url, factual_excerpt(item)) in accepted}
+            unresolved = [reason for reason, key in first_failures if key is None or key not in covered] + rejected
+        elif selection_budget is None and rejected:
+            keys = {f"index={i} reason=translation_unavailable": _voice_copy_key(item)
+                    for i, item in enumerate(qualified, 1)}
+            first_failures.extend((reason, keys.get(reason)) for reason in rejected)
+        errors = [redact_secrets(str(error))[:240] for error in [bundle.error, processing_error, *unresolved] if error]
         failure_kind = ("processing" if processing_error else "source" if bundle.error
-                        else "translation" if rejected and all(r.endswith("reason=translation_unavailable") for r in rejected)
-                        else "evidence" if rejected else "")
+                        else "translation" if unresolved and all(r.endswith("reason=translation_unavailable") for r in unresolved)
+                        else "evidence" if unresolved else "")
         summary = FigureSummary(person=bundle.person, person_en=bundle.person_en, items=publishable,
                                 error="; ".join(errors) or None, processing_error=processing_error,
-                                content_rejections=rejected, verification_audit=[*audit, preselection], failure_kind=failure_kind)
+                                content_rejections=unresolved, verification_audit=[*audit, preselection], failure_kind=failure_kind)
         return history.filter_figure(summary) if history is not None else summary
 
-    for attempt in range(1, _MAX_FILTER_ATTEMPTS + 1):
+    if not qualified:
+        summary = result()
+        if not summary.failure_kind and any(reason not in _SKIP_REVIEW for reason in screened.values()):
+            summary.failure_kind = "evidence"
+        return summary
+
+    payload = _format_input(qualified)
+    attempts = _MAX_FILTER_ATTEMPTS
+    if selection_budget is not None:
+        attempts = min(attempts, selection_budget.selection_calls)
+    for attempt in range(1, attempts + 1):
         # The display nickname is not a separate person from the configured
         # canonical identity. Supply both to selection, then verify in code.
         identity = bundle.person
@@ -768,6 +834,8 @@ def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _Pen
 
 【重试修正】只写编号和分数，每个编号一次，如 1: 4。
 """
+        if selection_budget is not None:
+            selection_budget.selection_calls -= 1
         try:
             resp = client.chat(payload, task_extra=instruction, task_only=True, max_tokens=256,
                                temperature=0.0, timeout=30, thinking=False)
@@ -778,7 +846,7 @@ def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _Pen
             last_error = redact_secrets(str(resp.error or "EmptyOutput"))[:240]
             logger.warning(
                 "figure_filter.attempt_failed person=%s attempt=%d/%d reason=%s",
-                bundle.person, attempt, _MAX_FILTER_ATTEMPTS, last_error,
+                bundle.person, attempt, attempts, last_error,
             )
             continue
 
@@ -821,23 +889,29 @@ def _score_window(bundle, qualified, *, client, history) -> FigureSummary | _Pen
         )
         logger.warning(
             "figure_filter.invalid_output person=%s attempt=%d/%d reason=%s",
-            bundle.person, attempt, _MAX_FILTER_ATTEMPTS, last_error,
+            bundle.person, attempt, attempts, last_error,
         )
 
     logger.warning(
         "figure_filter.failed person=%s attempts=%d reason=%s",
-        bundle.person, _MAX_FILTER_ATTEMPTS, last_error or "unknown",
+        bundle.person, attempts, last_error or "unknown",
     )
-    if not audit:  # 两轮均未收到评分。拒稿、低分、重复编号和残缺回复都不能触发。
+    if not audit and attempts == _MAX_FILTER_ATTEMPTS:  # 必须确实经历两次无响应。
         kept, recovery = _verified_commitment(bundle, qualified)
         if recovery:
             audit.append(recovery)
     return result(last_error or "UnknownProcessingFailure")
 
 
-def _filter_round(bundles, windows, *, client, history, budget):
-    scored = [_score_window(b, window, client=client, history=history)
-              for b, window in zip(bundles, windows, strict=True)]
+def _filter_round(bundles, windows, *, client, history, budget, first_failures, backfill=False):
+    scored = []
+    for bundle, window, failures in zip(bundles, windows, first_failures, strict=True):
+        if backfill and budget.selection_calls <= 0:
+            break
+        scored.append(_score_window(
+            bundle, window, client=client, history=history,
+            selection_budget=budget if backfill else None, first_failures=failures,
+        ))
     pending = [row for row in scored if isinstance(row, _PendingVoice)]
     _recover_batch(pending, client=client, budget=budget)
     return [row.finish() if isinstance(row, _PendingVoice) else row for row in scored]
@@ -852,9 +926,12 @@ def filter_all(
 
     budget = recovery_budget or _RecoveryBudget()
     ranked = [candidate_window(b, limit=max_items * 2, history=history) for b in bundles]
+    first_failures = [[] for _ in bundles]
     results = _filter_round(bundles, [items[:max_items] for items in ranked],
-                            client=client, history=history, budget=budget)
+                            client=client, history=history, budget=budget, first_failures=first_failures)
     backfill = {}
+    # 额外查阅原文仍受原有组数上限约束，查不到合格原文不消耗模型评分次数。
+    lookups_left = budget.selection_calls
     for i, result in enumerate(results):
         if result.items or result.processing_error or len(ranked[i]) <= max_items or budget.selection_calls <= 0:
             continue
@@ -863,19 +940,21 @@ def filter_all(
                        if _screen(it, b, history=history) not in _SKIP_REVIEW]
         if not extra_items:
             continue
-        budget.selection_calls -= 1
         following = FigureBundle(b.person, b.query, b.person_en, extra_items, b.error)
-        enrich_speaker_context([following], max_requests=2)
+        if lookups_left:
+            enrich_speaker_context([following], max_requests=2)
+            lookups_left -= 1
         backfill[i] = following
     if backfill:
         following = list(backfill.values())
         extra = _filter_round(following, [candidate_window(b, limit=max_items, history=history) for b in following],
-                              client=client, history=history, budget=budget)
-        for i, updated in zip(backfill, extra, strict=True):
+                              client=client, history=history, budget=budget, backfill=True,
+                              first_failures=[first_failures[i] for i in backfill])
+        # 评分重试也会消耗共享次数，未轮到的候选组保留第一轮结果。
+        for i, updated in zip(backfill, extra, strict=False):
             previous = results[i]
             updated.verification_audit = [*previous.verification_audit,
                 {"phase": "candidate_backfill", "candidates": len(backfill[i].items)}, *updated.verification_audit]
-            updated.content_rejections = [*previous.content_rejections, *updated.content_rejections]
             results[i] = updated
     return results
 

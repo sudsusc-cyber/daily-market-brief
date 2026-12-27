@@ -572,6 +572,32 @@ def _news_intent(original: str, translated: str, errors: list[str]) -> tuple[str
     return original, translated
 
 
+# A hyphenated comparative qualifies a product or service. It is not an
+# assertion that the supplier has cut its prices. Leave separate verbs intact.
+_LOWER_COST = re.compile(r"\blower[-‐‑]cost\b", re.I)
+_COST_COMPARISON = re.compile(
+    r"(?<![不未没非])(?:更低廉?|较低廉?|更少|较少)的?(?:成本|费用|价格|价钱)"
+    r"|(?:成本|费用|价格)(?:更低|较低|更少|较少)|(?<![不未没非])更(?:便宜|实惠|廉价)"
+)
+
+
+def _comparative_cost(original: str, translated: str, errors: list[str]) -> str:
+    if not _LOWER_COST.search(original):
+        return original
+    comparative = _LOWER_COST.sub("affordable", original)
+    if not _COST_COMPARISON.search(translated):
+        errors.append("comparative_cost")
+    if (re.search(r"\bearlier\s+(?:and|&)\s+" + _LOWER_COST.pattern, original, re.I)
+            and not re.search(r"(?<![不未没非])(?:更早|较早|提前)", translated)):
+        errors.append("comparative_time")
+    if (re.search(r"\bcall(?:s|ed|ing)? for\b", original, re.I)
+            and not re.search(r"呼吁|敦促|主张|要求|倡议", translated)):
+        errors.append("advocacy")
+    if "降价" in translated and not re.search(_EVENTS["cut"], comparative, re.I):
+        errors.append("cut")
+    return comparative
+
+
 def translation_errors(original: str, translated: str) -> list[str]:
     from src.processors.news_selection import chinese_prose, strip_source_prefix
 
@@ -596,6 +622,7 @@ def translation_errors(original: str, translated: str) -> list[str]:
     if re.search(r'\bagentic\b', original, re.I) and not re.search(r'\bAI\b', original):
         translated = re.sub(r'\bAI\s*(?=智能体)', '', translated)
     original, translated = _news_intent(original, translated, errors)
+    original = _comparative_cost(original, translated, errors)
     original = normalize_event_text(original)
     translated = normalize_event_text(translated)
     # "Chose not to release" reports a decision. Its infinitive is not a
@@ -686,10 +713,12 @@ def translation_errors(original: str, translated: str) -> list[str]:
         if not re.search(start, translated):
             errors.append("assembly_start")
         translated = re.sub(start, "启动", translated)
-    if re.search(r"\bthreats? mount(?:s|ed)?\b", original, re.I):
-        if not re.search(r"威胁(?:正在|持续|不断)?(?:加剧|增加|上升|增长|加大)", translated):
+    threats = r"\b(threats?) (?:mount(?:s|ed)?\b|increas(?:es?|ed)(?=\s*(?:$|[.,;!?|–—-])))"
+    if re.search(threats, original, re.I):
+        direction = r"(?:加剧|增加|上升|增长|加大)"
+        if not re.search(rf"威胁(?:正在|持续|不断|日益)?{direction}|{direction}的威胁", translated):
             errors.append("threat_direction")
-        original = re.sub(r"\b(threats?) mount(?:s|ed)?\b", r"\1 rise", original, flags=re.I)
+        original = re.sub(threats, r"\1 rise", original, flags=re.I)
     if re.search(r"\\[nr]", translated) and not re.search(r"\\[nr]", original):
         errors.append("serialized_translation_boundary")
     # A shorter trading week is calendar context, not a cut to rates or

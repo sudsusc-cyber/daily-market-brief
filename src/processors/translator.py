@@ -42,6 +42,9 @@ _TERM_RE = re.compile(
     re.I | re.ASCII,
 )
 _CONTEXT = (
+    (r"lower[-‐‑]cost", "lower-cost 指成本更低。earlier and lower-cost access to 可译为“更早、以更低的成本用上”。"),
+    (r"call(?:s|ed|ing)? for.{0,50}lower[-‐‑]cost", "用“呼吁”表达诉求，别写成已经落实。"),
+    (r"(?:could|might|can) be (?:huge|big|significant)", "保留可能性。原文没说利润，就不要推断赚多少钱。"),
     (r"credit card (?:interest )?rate cap", "credit card rate cap 指信用卡利率上限。分清假设和已生效的措施。"),
     (r"permanent tax on the world", "若是成本比喻，用“长期负担”，不要写成实际征税。"),
     (r"strategic market status", "strategic market status 指战略市场地位。用动词写出谁就什么作出决定。"),
@@ -181,6 +184,11 @@ def _source_bound_transport(text: str, original: str) -> str:
 
 _REPAIR_HINTS = {
     **REPAIRS,
+    "comparative_cost": "保留成本更低的比较，不能说成已经降价",
+    "comparative_time": "保留更早获得或使用的时间要求",
+    "advocacy": "写清是谁呼吁做什么，不把呼吁写成结果",
+    "profit": "逐句核对利润表述，不把潜力、影响或规模推断为收益",
+    "cut": "核对下调动作及对象，分清已经下调与成本较低",
     "hypothetical_profit": "保留原本可以大赚一笔的假设，不是已经盈利",
     "change_magnitude": "little changed 译作变动不大，不要推断涨跌",
     "rental_direction": "分清出租方和租用方，rent … to 指向对方出租",
@@ -228,7 +236,11 @@ def _repair_context(previous: dict) -> str:
         _REPAIR_HINTS.get(code.split(":", 1)[0], "核对原文动作、对象和限定") for code in errors
     )
     # Do not send invented people or claims back to a model that may copy them.
-    if any(code.startswith("unsupported_") or code in REPAIRS for code in errors):
+    if previous.get("repeated"):
+        return "\n请重新从英文原文直译，用短句。逐项检查：" + "；".join(hints)
+    if any(code.startswith("unsupported_") or code in REPAIRS or code in {
+        "profit", "comparative_cost", "comparative_time", "advocacy"
+    } for code in errors):
         return "\n重译要求：" + "；".join(hints)
     candidate = str(previous.get("candidate", ""))[:600]
     example = "\n误译反例：" + json.dumps(candidate, ensure_ascii=False) if candidate else ""
@@ -326,7 +338,10 @@ def translate_titles(
                     continue
                 errors = translation_errors(original, text) + meaning_issues(original, text)
                 if errors:
+                    previous = diagnostics.get(index, {})
                     diagnostics[index] = {"errors": errors, "candidate": text[:600]}
+                    if set(previous.get("errors", ())) == set(errors):
+                        diagnostics[index]["repeated"] = True
                     logger.warning("translate.rejected index=%d reasons=%s", index, errors)
                     continue
                 notes = prose_issues(text)
