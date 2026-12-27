@@ -91,3 +91,25 @@ def test_a_request_after_a_quoted_statement_cannot_disappear():
 
 def test_another_person_introducing_the_quote_is_not_the_named_speaker():
     assert translation_errors("James Foster says " + REPORT, TRANSLATION)
+
+
+@pytest.mark.parametrize("intro", [
+    "杰米·戴蒙谈到6%的销售税时说",
+    "杰米·戴蒙在谈及6%的销售税时表示",
+    "被问到6%的销售税时，杰米·戴蒙指出",
+    "杰米·戴蒙就6%的销售税表示",
+])
+def test_topic_can_move_with_a_named_speaker(intro):
+    source = "‘Demand could fall,’ Jamie Dimon says of a 6% sales tax."
+    translated = f"{intro}，需求可能下滑。"
+    assert not translation_errors(source, translated)
+    assert translation_errors(source, translated.replace("6%", "9%"))
+    assert translation_errors(source, translated.replace("杰米·戴蒙", "山姆·奥特曼"))
+
+
+def test_topical_attribution_checks_the_claim_and_the_topic():
+    source = "‘Apple supports Microsoft,’ Jamie Dimon says of Google."
+    translated = "杰米·戴蒙在谈到谷歌时表示，苹果支持微软。"
+    assert not translation_errors(source, translated)
+    assert "entity_order" in translation_errors(source, translated.replace("苹果支持微软", "微软支持苹果"))
+    assert "entity:Google" in translation_errors(source, translated.replace("谷歌", "供应商"))
