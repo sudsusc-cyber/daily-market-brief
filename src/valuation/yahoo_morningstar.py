@@ -8,20 +8,18 @@ import math
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
-from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from PIL import Image, ImageEnhance, ImageOps
 
 if TYPE_CHECKING:
+    import pyvips
+
     from src.valuation.morningstar import MorningstarFairValue, MorningstarSecurity
 
 logger = logging.getLogger(__name__)
@@ -339,47 +337,39 @@ class YahooMorningstarProvider:
                 return snapshot_url
         raise ValueError("Yahoo Morningstar 报告快照上市标识或日期不匹配")
 
-    def _ocr_once(self, image: Image.Image, *, psm: int) -> tuple[float, str]:
+    @staticmethod
+    def _value_crop(image: pyvips.Image) -> bytes:
+        """只取报告首页的 Fair Value Estimate 栏，两次 OCR 共用同一张灰度图。"""
+        left, right = (round(image.width * n / 612) for n in (105, 225))
+        top, bottom = (round(image.height * n / 792) for n in (65, 145))
+        if right <= left or bottom <= top:
+            raise ValueError("Yahoo Morningstar 报告图像过小")
+        crop = image.crop(left, top, right - left, bottom - top)
+        if crop.hasalpha():
+            crop = crop.extract_band(0, n=crop.bands - 1)
+        gray = crop.colourspace("b-w")
+        gray = gray.resize(960 / gray.width, vscale=640 / gray.height, kernel="cubic")
+        return gray.linear(2.0, -round(gray.avg())).cast("uchar").pngsave_buffer()
+
+    def _ocr_once(self, png: bytes, *, psm: int) -> tuple[float, str]:
         if not self.tesseract_path:
             raise ValueError("系统未安装 tesseract，无法读取 Yahoo 报告数值")
-        # Morningstar 报告首页版式固定：第二个指标栏为 Fair Value Estimate。
-        width, height = image.size
-        crop = image.crop(
-            (
-                round(width * 105 / 612),
-                round(height * 65 / 792),
-                round(width * 225 / 612),
-                round(height * 145 / 792),
-            )
+        result = subprocess.run(
+            [
+                self.tesseract_path,
+                "stdin",
+                "stdout",
+                "--psm",
+                str(psm),
+                "-c",
+                "tessedit_char_whitelist=0123456789.USDHK",
+            ],
+            input=png,
+            check=True,
+            capture_output=True,
+            timeout=20,
         )
-        crop = ImageOps.grayscale(crop).resize((960, 640))
-        crop = ImageEnhance.Contrast(crop).enhance(2.0)
-        temp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                suffix=".png", prefix="morningstar-", dir=Path.cwd(), delete=False
-            ) as handle:
-                temp_path = Path(handle.name)
-            crop.save(temp_path)
-            result = subprocess.run(
-                [
-                    self.tesseract_path,
-                    str(temp_path),
-                    "stdout",
-                    "--psm",
-                    str(psm),
-                    "-c",
-                    "tessedit_char_whitelist=0123456789.USDHK",
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
-        match = _VALUE_RE.search(result.stdout)
+        match = _VALUE_RE.search(result.stdout.decode("utf-8"))
         if match is None:
             raise ValueError("Yahoo Morningstar 报告首页未识别出公允价值")
         value = float(match.group(1).replace(",", "."))
@@ -388,7 +378,7 @@ class YahooMorningstarProvider:
             raise ValueError("Yahoo Morningstar 公允价值无效")
         return value, currency
 
-    def _snapshot_image(self, url: str) -> Image.Image:
+    def _snapshot_image(self, url: str) -> pyvips.Image:
         """Bound external image decoding before OCR; never follow off-site redirects."""
         if not url.startswith("https://s.yimg.com/"):
             raise ValueError("Yahoo Morningstar 报告快照域名不合规")
@@ -409,11 +399,26 @@ class YahooMorningstarProvider:
                 chunks.append(chunk)
         finally:
             response.close()
-        with Image.open(BytesIO(b"".join(chunks)), formats=("JPEG", "PNG", "WEBP")) as image:
+        # 仅在估值工具需要 OCR 时加载 libvips。指定解码器，禁止自动识别其他文件类型。
+        import pyvips
+
+        data = b"".join(chunks)
+        if data.startswith(b"\xff\xd8\xff"):
+            loader = pyvips.Image.jpegload_buffer
+        elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+            loader = pyvips.Image.pngload_buffer
+        elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            loader = pyvips.Image.webpload_buffer
+        else:
+            raise ValueError("Unsupported Yahoo report image")
+        try:
+            # libvips 先读头部，检查尺寸后才解码像素。
+            image = loader(data, access="sequential", fail_on="error")
             if image.width * image.height > _MAX_SNAPSHOT_PIXELS:
                 raise ValueError("Yahoo report image exceeds pixel limit")
-            image.load()
-            return image.copy()
+            return image.copy_memory()
+        except pyvips.Error as exc:
+            raise ValueError("Invalid Yahoo report image") from exc
 
     def _read(
         self,
@@ -427,9 +432,9 @@ class YahooMorningstarProvider:
         snapshot_url = curated_snapshot_url or self._snapshot_url(report_url)
         if not self._snapshot_matches(snapshot_url, report_id):
             raise ValueError("Yahoo Morningstar 快照与报告上市标识或日期不匹配")
-        with self._snapshot_image(snapshot_url) as image:
-            first = self._ocr_once(image, psm=6)
-            second = self._ocr_once(image, psm=11)
+        png = self._value_crop(self._snapshot_image(snapshot_url))
+        first = self._ocr_once(png, psm=6)
+        second = self._ocr_once(png, psm=11)
         if first != second:
             raise ValueError("Yahoo Morningstar 报告双重 OCR 结果不一致")
         value, currency = first

@@ -176,7 +176,8 @@ def test_invalid_valuation_is_not_rendered_as_a_number(value):
         valuations={"MSFT": ValuationDisplay("MSFT", "current", value, .2, .1)})
     soup = BeautifulSoup(html, "html.parser")
     assert not soup.select(".holding-valuation-main, .holding-implied-return")
-    assert "公允价值未核验：MSFT" in soup.get_text()
+    assert soup.select_one('[data-holding="MSFT"] .holding-average-main')
+    assert "公允价值" not in soup.get_text() and "IRR" not in html
 
 
 @pytest.mark.parametrize("value", [True, float("inf"), float("nan"), 10**400])
@@ -253,15 +254,13 @@ def test_all_documented_thesis_directions_survive_ledger(direction):
 
 @pytest.mark.parametrize("scenario", ["valid", "oversize_bytes", "oversize_pixels", "redirect", "non_image", "wrong_host"])
 def test_external_report_image_is_bounded(monkeypatch, scenario):
-    from io import BytesIO
-
-    from PIL import Image
+    import pyvips
 
     from src.valuation import yahoo_morningstar as yahoo
 
-    output = BytesIO()
-    Image.new("RGB", (10, 10), "white").save(output, format="PNG")
-    data = b"<html>not an image</html>" if scenario == "non_image" else output.getvalue()
+    data = pyvips.Image.black(10, 10, bands=3).pngsave_buffer()
+    if scenario == "non_image":
+        data = b"<html>not an image</html>"
     response = SimpleNamespace(status_code=302 if scenario == "redirect" else 200,
         raise_for_status=lambda: None, iter_content=lambda **_: iter([data]), close=Mock())
     session = SimpleNamespace(headers={}, get=Mock(return_value=response))
@@ -272,8 +271,8 @@ def test_external_report_image_is_bounded(monkeypatch, scenario):
     provider = yahoo.YahooMorningstarProvider(session=session)
     url = "https://evil.test/report.png" if scenario == "wrong_host" else "https://s.yimg.com/report.png"
     if scenario == "valid":
-        with provider._snapshot_image(url) as image:
-            assert image.size == (10, 10)
+        image = provider._snapshot_image(url)
+        assert (image.width, image.height) == (10, 10)
     else:
         with pytest.raises((ValueError, OSError)):
             provider._snapshot_image(url)

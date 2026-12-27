@@ -79,7 +79,7 @@ def test_sentiment_prior_observation_header_compensates_trailing_letter_spacing(
     assert '前&nbsp;</span><span style="letter-spacing:0">值</span>' in html
 
 
-def test_holdings_table_renders_intrinsic_value_before_signal() -> None:
+def test_reference_lines_immediately_precede_signal_even_with_legacy_valuation() -> None:
     signal = StockSignal(
         holding=HOLDINGS[0],
         last_close=100.0,
@@ -103,20 +103,17 @@ def test_holdings_table_renders_intrinsic_value_before_signal() -> None:
         valuations={"MSFT": valuation},
         valuation_checked_at=datetime(2026, 8, 28, 6, 58, tzinfo=UTC),
     )
-    assert html.index('内在价<span style="letter-spacing:0">值</span>') < html.index(
-        "信&nbsp;号"
-    )
     soup = BeautifulSoup(html, "html.parser")
+    row = soup.select_one('[data-holding="MSFT"]')
+    assert len(row.find_all("td", recursive=False)) == 4
+    assert row.select_one(".holding-average + .holding-signal")
     assert soup.select_one(".holding-group-lines").get_text(strip=True) == "120 周/200 周"
     assert '参&nbsp;考&nbsp;<span style="letter-spacing:0">线</span>' in html
     assert "距参考线幅度" in html
     assert "买入线" not in html
     assert soup.select_one(".holding-average-main").get_text(strip=True) == "90.00/80.00"
-    assert '内在价<span style="letter-spacing:0">值</span>' in html
-    assert ">$120.00<" not in html
-    assert ">120.00<" in html
-    assert "IRR&nbsp;11.2%" in html
-    assert "内在价值 / IRR：逐股固定模型，仅供参考" in html
+    assert not row.select(".holding-valuation, .holding-implied-return")
+    assert "内在价值" not in soup.get_text() and ">120.00<" not in html and "IRR" not in html
 
 
 def test_holdings_are_grouped_with_correct_average_values():
@@ -126,13 +123,13 @@ def test_holdings_are_grouped_with_correct_average_values():
     html = render_email(signals=signals, generated_at=datetime.now(UTC), valuations=_build_mock_valuations())
     soup = BeautifulSoup(html, "html.parser")
     groups = soup.select("tbody[data-strategy-group]")
-    assert [g["data-strategy-group"] for g in groups] == ["us_weekly", "us_daily_weekly", "us_deep", "hk_weekly"]
+    assert [g["data-strategy-group"] for g in groups] == ["us_weekly", "us_daily_weekly", "us_deep"]
     assert [[row["data-holding"] for row in group.select("tr[data-holding]")] for group in groups] == [
         ["MSFT", "GOOG", "AAPL", "BRK.B", "QQQM"], ["NVDA", "TSM"],
-        ["COST", "MA", "MCO", "KO", "LIN", "AXP"], ["0700.HK", "9992.HK"],
+        ["COST", "MA", "MCO", "KO", "LIN", "AXP"],
     ]
     assert [g.select_one(".holding-group-lines").get_text(strip=True) for g in groups] == [
-        "120 周/200 周", "250 日/120 周", "120 周*/200 周", "120 周/200 周",
+        "120 周/200 周", "250 日/120 周", "120 周*/200 周",
     ]
     nvda = soup.select_one('[data-holding="NVDA"]')
     assert nvda.select_one(".holding-average-main").get_text() == "220.40/140.29"
@@ -147,11 +144,11 @@ def test_holdings_are_grouped_with_correct_average_values():
     assert len(soup.select(".holding-observation-marker")) == 1
     assert groups[2].select_one(".holding-observation-marker")
     assert "组仅 200 周触发大额" in soup.get_text()
-    assert len(soup.select(".holding-valuation")) == 15
+    assert not soup.select(".holding-valuation")
+    assert set(_build_mock_valuations()) == {signal.holding.ticker for signal in signals}
     qqqm = soup.select_one('[data-holding="QQQM"]')
     assert qqqm.select_one(".holding-average-main").get_text() == "270.00/230.00"
-    assert qqqm.select_one(".holding-valuation-main").get_text(strip=True) == "320.00"
-    assert qqqm.select_one(".holding-implied-return").get_text(strip=True).startswith("IRR")
+    assert qqqm.select_one(".holding-signal").get_text(strip=True) == "—"
     assert all(label not in soup.get_text() for label in ("美股 · 双线", "美股 · 日周线", "美股 · 单线", "港股 · 双线"))
     for row in soup.select(".holding-group-heading"):
         assert not row.find("td").get_text(strip=True)
@@ -178,7 +175,7 @@ def test_reference_numbers_and_period_labels_have_compact_slash_spacing():
         soup = BeautifulSoup(render_email(signals=_build_mock_signals(), generated_at=datetime.now(UTC), valuations=valuations), "html.parser")
         for group in soup.select("[data-strategy-group]"):
             heading = group.select_one(".holding-group-lines")
-            assert f"padding:6px 0 0 {8 if valuations else 16}px" in heading["style"]
+            assert "padding:6px 0 0 16px" in heading["style"]
             assert "line-height:14px" in heading["style"]
             slot_count = 2
             assert len(heading.select(".holding-period-label")) == slot_count
@@ -205,16 +202,16 @@ def test_strategy_group_rules_are_continuous_with_and_without_valuations():
         next(s for s in signals if s.holding.ticker == "TSM").error = "fixture unavailable"
         soup = BeautifulSoup(render_email(signals=signals, generated_at=datetime.now(UTC), valuations=valuations), "html.parser")
         rules = soup.select(".holding-group-end")
-        assert [row["data-holding"] for row in rules] == ["QQQM", "TSM", "AXP"]
+        assert [row["data-holding"] for row in rules] == ["QQQM", "TSM"]
         for row in rules:
             cells = row.find_all("td", recursive=False)
-            assert sum(int(td.get("colspan", 1)) for td in cells) == (5 if valuations else 4)
+            assert sum(int(td.get("colspan", 1)) for td in cells) == 4
             assert all("border-bottom:1px solid #6f685c" in td["style"].lower() for td in cells)
         for row in soup.select("tr[data-holding]:not(.holding-group-end)"):
             assert all("border-bottom:1px solid #d9d2be" in td["style"].lower() for td in row.find_all("td", recursive=False))
 
 
-def test_holdings_table_labels_morningstar_value_without_changing_irr() -> None:
+def test_old_morningstar_input_cannot_change_the_daily_table() -> None:
     signal = StockSignal(
         holding=HOLDINGS[0],
         last_close=400.0,
@@ -238,15 +235,8 @@ def test_holdings_table_labels_morningstar_value_without_changing_irr() -> None:
         generated_at=datetime(2026, 8, 28, 7, 0, tzinfo=UTC),
         valuations={"MSFT": valuation},
     )
-    assert '公允价<span style="letter-spacing:0">值</span>' in html
-    assert ">600.00<" in html
-    assert "IRR&nbsp;50.0%" in html
-    assert "IRR＝公允价值 ÷ 现价 − 1" in html
-    assert "差额收益率，非年化、不含息" in html
-    assert "QQQM 乐观情景" in html
-    assert "10 年模型年化" not in html
-    assert "逐股固定模型按当前价格独立反推" not in html
-    assert "48 小时内最后一次已验证快照" not in html
+    assert html == render_email(signals=[signal], generated_at=datetime(2026, 8, 28, 7, 0, tzinfo=UTC))
+    assert valuation.intrinsic_value == 600 and valuation.implied_return == .5
 
 
 def test_holdings_table_pending_never_backfills_approximate_value() -> None:
@@ -270,14 +260,14 @@ def test_holdings_table_pending_never_backfills_approximate_value() -> None:
         generated_at=datetime(2026, 8, 28, 7, 0, tzinfo=UTC),
         valuations={"MSFT": valuation},
     )
-    assert 'class="holding-valuation-pending"' in html
+    assert valuation.is_pending and valuation.intrinsic_value is None
     soup = BeautifulSoup(html, "html.parser")
-    assert not soup.select_one(".holding-valuation").get_text(strip=True)
-    assert "公允价值未核验：MSFT" in soup.get_text()
+    assert not soup.select(".holding-valuation, .holding-valuation-pending")
+    assert "公允价值" not in soup.get_text()
     assert "安全边际" not in html
 
 
-def test_fair_value_amount_has_no_explanatory_suffix_and_keeps_irr():
+def test_historical_reference_remains_separate_from_live_prices():
     from scripts.preview_email import _build_mock_signals
 
     signal = _build_mock_signals()[0]
@@ -288,11 +278,11 @@ def test_fair_value_amount_has_no_explanatory_suffix_and_keeps_irr():
     html = render_email(signals=[signal], generated_at=datetime(2026, 9, 4, tzinfo=UTC),
                         valuations={signal.holding.ticker: valuation})
     soup = BeautifulSoup(html, "html.parser")
-    cell = soup.select_one(".holding-valuation")
-    assert cell.select_one(".holding-valuation-main").get_text(strip=True) == "600.00"
-    assert cell.select_one(".holding-implied-return").get_text(strip=True) == "IRR\xa012.5%"
-    assert "历史" not in cell.get_text() and "核验" not in cell.get_text()
-    assert "MSFT 沿用上次核验值" in soup.get_text()
+    assert valuation.historical_reference and valuation.intrinsic_value == 600
+    assert valuation.implied_return == .125 and valuation.data_note == "MSFT 沿用上次核验值"
+    assert not soup.select(".holding-valuation, .holding-implied-return")
+    assert valuation.data_note not in soup.get_text() and "600.00" not in soup.get_text()
+    assert soup.select_one('[data-holding="MSFT"] .holding-average-main').get_text() == "410.50/360.20"
 
 
 def test_missing_etf_fair_value_has_no_placeholder_in_numeric_column():
@@ -304,8 +294,9 @@ def test_missing_etf_fair_value_has_no_placeholder_in_numeric_column():
     html = render_email(signals=signals, generated_at=datetime(2026, 9, 4, tzinfo=UTC),
                         valuations=valuations)
     soup = BeautifulSoup(html, "html.parser")
-    assert not soup.select_one('[data-holding="QQQM"] .holding-valuation').get_text(strip=True)
-    assert "公允价值未核验：QQQM" in soup.get_text()
+    etf = soup.select_one('[data-holding="QQQM"]')
+    assert etf.select_one(".holding-average-main").get_text(strip=True) == "270.00/230.00"
+    assert not etf.select(".holding-valuation") and "公允价值未核验" not in soup.get_text()
 
 
 def test_render_email_uses_one_editorial_number_system_everywhere() -> None:
@@ -766,10 +757,6 @@ def _mock_judgment_source(on=None):
                            footnotes=[SimpleNamespace(index=1, url=url, source="Reuters")])
 
 
-def _mock_judgment():
-    return build_judgment_section(sources={"company_news": [_mock_judgment_source()]})
-
-
 def _mock_13f_new() -> BuffettBundle:
     return BuffettBundle(
         latest=Filing13F(
@@ -794,53 +781,32 @@ def _mock_13f_old() -> BuffettBundle:
     )
 
 
-def test_template_renders_judgment_only() -> None:
-    """judgment 有,13F 无 → 含 ❀ 和判断,不含 13F 文案。"""
+@pytest.mark.parametrize("judgment,filing,fuel", [
+    (True, False, False),
+    (True, True, False),
+    (False, True, False),
+    (False, False, True),
+    (True, True, True),
+])
+def test_retired_bottom_sections_leave_the_entire_daily_email_unchanged(judgment, filing, fuel):
+    # Compare the entire body, including source links, whitespace and section separators.
+    now = datetime(2026, 8, 12, tzinfo=UTC)
+    kwargs = dict(signals=[_one_signal()], generated_at=now,
+                  company_news_summary=_mock_judgment_source(now.date()) if judgment else None)
+    expected = render_email(**kwargs)
+    if judgment:
+        assert "微软计划投资" in expected and "https://example.com/verified-thesis" in expected
     html = render_email(
-        signals=[_one_signal()],
-        generated_at=datetime.now(UTC),
-        judgment_section=_mock_judgment(),
-        company_news_summary=_mock_judgment_source(),
+        **kwargs,
+        judgment_section=build_judgment_section(
+            sources={"company_news": [kwargs["company_news_summary"]]}, today=now.date()
+        ) if judgment else None,
+        buffett_13f=_mock_13f_new() if filing else None,
+        jiangsu_fuel_alert=_mock_jiangsu_fuel() if fuel else None,
     )
-    assert "❀" in html
-    assert "长 期 判 断" not in html
-    assert "LONG-TERM VIEW" not in html
-    assert "基础设施投入的长期价值取决于资本回报" in html
-    assert 'data-judgment-marker="true"' in html
-    assert "&nbsp;&nbsp;新证据" in html
-    assert "· 新证据" not in html
-    assert "获得新证据支持" not in html
-    assert "伯克希尔最新 13F" not in html
-
-
-def test_template_renders_judgment_with_13f() -> None:
-    """judgment 有,13F.is_new → 含判断 + 13F 备注 + SEC 链接。"""
-    html = render_email(
-        signals=[_one_signal()],
-        generated_at=datetime.now(UTC),
-        judgment_section=_mock_judgment(),
-        company_news_summary=_mock_judgment_source(),
-        buffett_13f=_mock_13f_new(),
-    )
-    assert "❀" in html
-    assert "基础设施投入的长期价值取决于资本回报" in html
-    assert "伯克希尔最新 13F 已于 5 月 1 日披露" in html
-    assert "前往 SEC EDGAR 查阅持仓" in html
-    assert "0001067983" in html
-    assert "margin-top:36px" in html  # 判断存在时 13F 上方 36px 间距
-
-
-def test_template_renders_13f_only() -> None:
-    """judgment None,13F.is_new → 含 ❀ + 13F,不含判断。"""
-    html = render_email(
-        signals=[_one_signal()],
-        generated_at=datetime.now(UTC),
-        buffett_13f=_mock_13f_new(),
-    )
-    assert "❀" in html
-    assert "伯克希尔最新 13F 已于 5 月 1 日披露" in html
-    assert "AI基础设施" not in html
-    assert "margin-top:0" in html  # 无判断时 13F 上方不额外加间距
+    assert html == expected
+    assert "❀" not in html and "data-judgment-marker" not in html
+    assert "油价预告" not in html and "伯克希尔最新 13F" not in html
 
 
 def test_template_omits_section_when_both_empty() -> None:
@@ -885,40 +851,6 @@ def _mock_jiangsu_fuel() -> JiangsuFuelAlert:
     )
 
 
-def test_template_renders_fuel_alert_in_bottom_module() -> None:
-    html = render_email(
-        signals=[_one_signal()],
-        generated_at=datetime.now(UTC),
-        jiangsu_fuel_alert=_mock_jiangsu_fuel(),
-    )
-
-    assert "❀" in html
-    assert "油价预告" in html
-    assert "江苏油价预告" not in html
-    assert "预计 8 月 14 日 24 时下调" in html
-    assert "92 号约 -0.18 元/升" in html
-    assert "预测来源" not in html
-    assert "最终以" not in html
-    assert "江苏省发改委公告" not in html
-    assert "https://example.com/fuel-forecast" not in html
-
-
-def test_template_renders_judgment_13f_and_fuel_together() -> None:
-    html = render_email(
-        signals=[_one_signal()],
-        generated_at=datetime.now(UTC),
-        judgment_section=_mock_judgment(),
-        company_news_summary=_mock_judgment_source(),
-        buffett_13f=_mock_13f_new(),
-        jiangsu_fuel_alert=_mock_jiangsu_fuel(),
-    )
-
-    assert "基础设施投入的长期价值取决于资本回报" in html
-    assert "伯克希尔最新 13F" in html
-    assert "油价预告" in html
-    assert html.count("margin-top:36px") >= 2
-
-
 def test_template_does_not_render_fuel_forecast_metadata() -> None:
     alert = JiangsuFuelAlert(
         adjustment_date=datetime(2026, 8, 14, tzinfo=UTC).date(),
@@ -936,7 +868,7 @@ def test_template_does_not_render_fuel_forecast_metadata() -> None:
     )
 
     assert "<script>alert(1)</script>" not in html
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "alert(1)" not in html
     assert "媒体&lt;script&gt;" not in html
     assert "javascript:alert(1)" not in html
     assert "onmouseover=\"alert(1)" not in html
@@ -1100,10 +1032,11 @@ def test_full_editorial_email_preserves_sources_above_size_warning(
         jiangsu_fuel_alert=_mock_jiangsu_fuel(),
     )
 
-    assert html.count('data-judgment-marker="true"') == 3
+    assert 'data-judgment-marker="true"' not in html
+    assert "油价预告" not in html and "伯克希尔最新 13F" not in html
     assert "本期依据" not in html
     assert all(section in html for section in (
-        "持仓信号", "情绪温度计", "昨日动态", "关键发言", "宏观视野", "油价预告",
+        "持仓信号", "情绪温度计", "昨日动态", "关键发言", "宏观视野",
     ))
     assert "长 期 判 断" not in html
     assert "LONG-TERM VIEW" not in html

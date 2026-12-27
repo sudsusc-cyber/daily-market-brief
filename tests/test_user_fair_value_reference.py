@@ -63,9 +63,11 @@ def test_user_reference_reaches_real_render_paths_without_rewriting_research_cac
     html = render_email(signals=[signal], valuations=displays, generated_at=NOW)
     soup = BeautifulSoup(html, "html.parser")
     row = soup.select_one('tr[data-holding="MCO"]')
-    assert "540.00" in row.select_one(".holding-valuation-main").get_text()
-    assert "除用户指定参考外" in html
-    assert "MCO 采用用户指定参考 540 USD（2026-10-04）" in html
+    from src.renderer.valuation_notes import valuation_notes
+
+    assert "MCO 采用用户指定参考 540 USD（2026-10-04）" in valuation_notes(displays)["items"]
+    assert row is not None and not row.select(".holding-valuation")
+    assert "540.00" not in row.get_text() and "用户指定参考" not in html
     report = content_report(signals=[], valuations=displays, sentiment=None, news={}, expected_tickers=["MCO"])
     assert report["counts"]["current_verified"] == 0
     assert report["observations"][0] == {
