@@ -147,7 +147,7 @@
               <tr>
                 <td style="padding:18px 4px 8px 4px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink_soft }}; letter-spacing:0.02em;">
                   {%- if holdings_intro %}
-                  {{ holdings_intro }}
+                  {{ holdings_intro | cjk_spaced }}
                   {%- else %}
                   {{ holdings_intro_fallback }}
                   {%- endif %}
@@ -452,7 +452,7 @@
                 <tr>
                   <th align="left"  style="padding:12px 0 8px 0;  font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">指&nbsp;标</th>
                   <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">当&nbsp;前</th>
-                  <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};"><span>上&nbsp;</span><span style="letter-spacing:0;">期</span></th>
+                  <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};"><span>前&nbsp;</span><span style="letter-spacing:0;">值</span></th>
                   <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">变&nbsp;化</th>
                 </tr>
               </thead>
@@ -477,7 +477,7 @@
               </tbody>
             </table>
             <div style="margin-top:14px; font-family:{{ serif_body }}; font-size:10.5px; color:{{ color_muted }}; line-height:1.7; letter-spacing:0.02em;">
-              “上期”取来源提供的上一条可比观测，并非统一为前一交易日；FRED 信用利差有发布滞后。沿用值单独标注真实日期。
+              表内各项与数据源上一次可比读数对照，日期可能不同。FRED 信用利差发布有滞后。
             </div>
           </td>
         </tr>
@@ -517,7 +517,7 @@
            URL 走 http(s) 白名单,只允许 div/span/strong/sup/a 受控标签)
            → 这里 `| safe` 才是安全的。 #}
         <tr>
-          <td style="padding:24px 24px 0 24px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink }}; letter-spacing:0.02em;">
+          <td style="padding:24px 24px 0 24px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink }}; letter-spacing:0.02em; text-wrap:pretty;">
             {{ company_news_summary.summary_html | cjk_spaced | safe }}
           </td>
         </tr>
@@ -526,7 +526,7 @@
           <td style="padding:18px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for f in company_news_summary.footnotes %}
-              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
+              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
               {% endfor %}
             </div>
           </td>
@@ -559,7 +559,7 @@
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for item in frontier_labs_items[:2] %}
-              <a class="source-link" href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ loop.index }}] {{ item.source_name }}</a>
+              <a class="source-link" href="{{ item.source_url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ loop.index }}] {{ item.source_name }}</a>
               {% endfor %}
             </div>
           </td>
@@ -596,7 +596,7 @@
         {% endif %}
         {% if figure_summaries %}
         {# Voice block:
-           - byline 英文署名放该作者所有引语之后(右对齐 + 36px 实线短横,
+           - 正文直接呈现观点，每组只在末尾署名(右对齐 + 36px 实线短横,
              用 inline-block border 画线,避免 —— 字符在 letter-spacing 下被撕开)
            - 引用编号 [N] 维持原蓝色超链接,与全文其它脚注一致 #}
         {% for f in figure_summaries %}
@@ -604,11 +604,10 @@
         <tr>
           <td style="padding:24px 24px 0 24px;">
             {% for kp in f.items %}
-            {# 主引语:oxblood 2px 左竖线 + serif italic #}
             <blockquote style="margin:0 0 14px 0; padding:2px 0 2px 16px; border-left:2px solid {{ color_accent }};
                                 font-family:{{ serif_quote }}; font-size:17px; font-style:italic;
-                                line-height:1.8; color:{{ color_ink }}; letter-spacing:0.02em;">
-              {{ kp.text | cjk_spaced }}{%- if kp.footnote_index %}<sup><a href="{{ kp.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1;text-decoration:none;font-size:11px;font-family:Charter,Georgia,serif;font-style:normal;margin-left:1px;">[{{ kp.footnote_index }}]</a></sup>{%- endif %}
+                                line-height:1.8; color:{{ color_ink }}; letter-spacing:0.02em; text-wrap:balance;">
+              {{ kp | voice_body(f) | sentence_end | cjk_spaced }}{%- if kp.footnote_index %}<sup><a href="{{ kp.source_url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1;text-decoration:none;font-size:11px;font-family:Charter,Georgia,serif;font-style:normal;margin-left:1px;">[{{ kp.footnote_index }}]</a></sup>{%- endif %}
             </blockquote>
             {% endfor %}
             {# Editorial byline:右对齐,中文署名前接 36px 实线短横(用 inline-block
@@ -625,9 +624,11 @@
         <tr>
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
+              {% set shared_note = figure_footnotes | common_report_note %}
               {% for fn in figure_footnotes %}
-              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a>
+              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a><span style="color:{{ color_muted }}; font-size:11.5px; margin-right:18px;">{% if fn.date_note and not shared_note %} · {{ fn.date_note }}{% endif %}</span>
               {% endfor %}
+              {% if shared_note %}<div style="color:{{ color_muted }}; font-size:11.5px; line-height:1.65;">{{ shared_note }}</div>{% endif %}
             </div>
           </td>
         </tr>
@@ -678,7 +679,7 @@
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
               {% for f in macro_news_summary.footnotes %}
-              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
+              <a class="source-link" href="{{ f.url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ f.index }}] {{ f.source }}</a>
               {% endfor %}
             </div>
           </td>

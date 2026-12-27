@@ -154,6 +154,8 @@ def replay_company(edition):
     from src.processors.news_summarizer import _rebuild_safe_summary
     from src.processors.presentation_vocabulary import COMPANY_DISPLAY_NAMES
     translations = {
+        'Google raises Pixel 10a price by $100 amid memory cost surge':
+            '在内存成本飙升之际，Google 将 Pixel 10a 价格上调 100 美元',
         'askpolly Now Integrated With Microsoft Copilot Cowork to Connect Social Insights With Sales Data':
             'askpolly 现已与 Microsoft Copilot Cowork 集成，以连接社交洞察与销售数据',
         'Moody’s Analytics and Allvue Launch Credit Risk Model to Identify Early Signs of Borrower Stress in Private Credit':
@@ -192,3 +194,9 @@ def test_real_macro_upper_bound_survives_intervening_action():
     row = ROWS['2026-10-02']['macro'][0]
     assert not translation_errors(row['excerpt'], row['validated_text'])
     assert 'quantities_or_units' in translation_errors(row['excerpt'], row['validated_text'].replace('最多', ''))
+
+
+def test_archived_background_is_not_a_confirmed_cause():
+    row = next(row for edition in ROWS.values() for row in edition['company']
+               if row['excerpt'] == 'Google raises Pixel 10a price by $100 amid memory cost surge')
+    assert 'unsupported_cause' in translation_errors(row['excerpt'], row['validated_text'])

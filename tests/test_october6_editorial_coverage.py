@@ -158,15 +158,16 @@ def test_empty_first_window_backfills_once_with_shared_budget_and_keeps_diagnost
     for item in [first, second]:
         item.source_excerpt = item.title
         item.translated_excerpt = item.title.replace('says', '表示').replace('demand could increase', '需求可能增长')
-    first.speaker_date_required = True
-    responses = iter(['▦ 1: yes | score=4 | ' + first.title, '▦ 1: yes | score=4 | ' + second.title])
+    # A known date failure is now ranked behind a publishable source.
+    # Trigger the second window with an actual low editorial score.
+    responses = iter(["1: 2", "1: 4"])
     client = SimpleNamespace(chat=lambda *a, **kw: SimpleNamespace(text=next(responses), error=None))
     monkeypatch.setattr(news_context, 'enrich_speaker_context', lambda *a, **kw: None)
     budget = _RecoveryBudget(selection_calls=1)
     result = filter_one(FigureBundle('Jane Smith', 'query', items=[first, second]), client=client, max_items=1, recovery_budget=budget)
     assert result.items and result.items[0].source_url == second.url
     assert budget.selection_calls == 0
-    assert any('speaker_date_unverified' in x for x in result.content_rejections)
+    assert result.verification_audit[0]['decisions'][0]['verdict'] == 'no'
     assert any(x['phase'] == 'candidate_backfill' for x in result.verification_audit)
 
 

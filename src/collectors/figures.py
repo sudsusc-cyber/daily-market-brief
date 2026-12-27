@@ -5,7 +5,7 @@
   - 黄仁勋 Jensen Huang(NVDA CEO,持仓相关性高)
   - 巴菲特 Warren Buffett(投资框架核心人物)
 
-数据源:Google News RSS,过去 24 小时。
+数据源:Google News RSS、官方源和 Finnhub，过去 7 天。
 处理(M3 阶段):
   1. 拉所有结果
   2. **第一道筛选**(规则):标题或摘要包含 "Said/Says/Tells/Told/Announced/Speaks"
@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,7 @@ from src.utils.dates import last_24h_window, to_beijing
 from src.utils.fetch_rss import fetch_rss
 from src.utils.news_facts import content_key
 from src.utils.retry import retry
+from src.utils.runtime_budget import RuntimeBudget
 from src.utils.secrets import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -170,7 +172,12 @@ def _fetch_google_news(query: str, lang: str = "en") -> list[FigureMention]:
     return items
 
 
-@retry(max_attempts=3, base_delay=1.5)
+# 空结果补采不重试，避免占用正常采集的时间。异常兜底仍按原配置重试。
+_EMPTY_MAX_TICKERS = 3
+_EMPTY_SECONDS = 6
+_EMPTY_CUTOFF_SECONDS = 88  # main.py 为整段人物采集预留 90 秒。
+
+
 def _fetch_finnhub_company_news(
     client: finnhub.Client,
     ticker: str,
@@ -194,6 +201,8 @@ def _finnhub_mentions_for_person(
     }
     items: list[FigureMention] = []
     for entry in raw or []:
+        if not isinstance(entry, dict):
+            continue
         title = str(entry.get("headline") or "").strip()
         snippet = str(entry.get("summary") or "").strip()
         text = f"{title}\n{snippet}".lower()
@@ -215,6 +224,41 @@ def _finnhub_mentions_for_person(
             source=str(entry.get("source") or "Finnhub").strip(),
         ))
     return items
+
+
+def _bind_supplement(item: FigureMention, person: str, name_en: str) -> bool:
+    """空栏补采只接受已支持的来源及明确署名的原句，保留原始标题和摘要。"""
+    from src.collectors.news_context import _HOSTS, _SOURCE_LABELS
+    from src.processors.news_selection import (
+        meaningful_quote,
+        plain_source,
+        publishable_excerpt,
+        sentences,
+    )
+    from src.processors.speaker_attribution import attribution
+
+    try:
+        url = urllib.parse.urlsplit(item.url)
+        if url.port not in (443, None):
+            return False
+    except ValueError:
+        return False
+    syndicated = (url.hostname == "finnhub.io" and url.path == "/api/news"
+                   and bool(urllib.parse.parse_qs(url.query).get("id"))
+                   and item.source.casefold() in _SOURCE_LABELS)
+    if (url.scheme != "https" or not url.hostname or url.username or url.password
+            or (url.hostname not in _HOSTS and not syndicated)
+            or not meaningful_quote(item)):
+        return False
+    title = plain_source(item.title)
+    for excerpt in [title, *sentences(item.snippet)]:
+        binding = attribution(item, person, name_en, excerpt=excerpt)
+        if not binding or binding["kind"] != "named_speech" or not publishable_excerpt(item, excerpt):
+            continue
+        if excerpt != title:
+            item.speaker_source_excerpt = excerpt
+        return True
+    return False
 
 
 def _content_hash(person: str, item: FigureMention) -> str:
@@ -298,7 +342,7 @@ def fetch_all(
     *,
     finnhub_api_key: str = "",
 ) -> tuple[list[FigureBundle], dict[str, str]]:
-    """采集所有监控人物的过去 24h 候选发言,完成第一道筛选 + 7 天去重。
+    """采集所有监控人物的过去 7 天候选发言,完成第一道筛选 + 7 天去重。
 
     返回 (bundles, pending_pushed):
       - bundles:供下游 figure_filter / 渲染消费
@@ -309,7 +353,8 @@ def fetch_all(
     → 但若已写 pushed,这批候选未来 7 天都不会再考虑 → 用户永远看不到这批。
     延后到邮件成功才提交,失败时下次 run 还能重新评估同批候选。
     """
-    start_utc, end_utc = last_24h_window()
+    started = time.monotonic()
+    _, end_utc = last_24h_window()
     # Match the editorial seven-day window. Previously a failed yesterday's
     # translation disappeared from discovery today despite never being sent.
     start_utc = end_utc - timedelta(days=7)
@@ -318,8 +363,30 @@ def fetch_all(
     new_pushed = dict(pushed)  # 含已存在 + 本次新增
 
     bundles: list[FigureBundle] = []
+    empty_google: list[FigureBundle] = []
     finnhub_client = finnhub.Client(api_key=finnhub_api_key) if finnhub_api_key else None
     finnhub_cache: dict[str, list[dict]] = {}
+    fetch_with_retry = retry(max_attempts=3, base_delay=1.5)(_fetch_finnhub_company_news)
+    dates = (start_utc.strftime("%Y-%m-%d"), end_utc.strftime("%Y-%m-%d"))
+
+    def select(
+        raw: list[FigureMention], person: str, *, supplement_for: str | None = None
+    ) -> list[FigureMention]:
+        kept = []
+        pending = {}
+        for item in raw:
+            if not (start_utc <= item.published_at < end_utc) or not _passes_first_filter(item):
+                continue
+            h = _content_hash(person, item)
+            if h in pushed:
+                continue
+            if supplement_for is not None and not _bind_supplement(item, person, supplement_for):
+                continue
+            kept.append(item)
+            pending[h] = end_utc.isoformat()
+        new_pushed.update(pending)
+        return sorted(kept, key=lambda x: x.published_at, reverse=True)
+
     google_consecutive_failures = 0
     for person, query, lang, name_en in FIGURES:
         try:
@@ -344,12 +411,7 @@ def fetch_all(
                 continue
             try:
                 if ticker not in finnhub_cache:
-                    finnhub_cache[ticker] = _fetch_finnhub_company_news(
-                        finnhub_client,
-                        ticker,
-                        start_utc.strftime("%Y-%m-%d"),
-                        end_utc.strftime("%Y-%m-%d"),
-                    )
+                    finnhub_cache[ticker] = fetch_with_retry(finnhub_client, ticker, *dates)
                 raw = _finnhub_mentions_for_person(
                     finnhub_cache[ticker],
                     person=person,
@@ -379,19 +441,11 @@ def fetch_all(
                     error=f"Google News {google_error}; Finnhub {fallback_error}",
                 ))
                 continue
-        kept: list[FigureMention] = []
-        for item in raw:
-            if not (start_utc <= item.published_at < end_utc):
-                continue
-            if not _passes_first_filter(item):
-                continue
-            h = _content_hash(person, item)
-            if h in pushed:
-                continue
-            kept.append(item)
-            new_pushed[h] = end_utc.isoformat()
-        kept.sort(key=lambda x: x.published_at, reverse=True)
-        bundles.append(FigureBundle(person=person, query=query, person_en=name_en, items=kept))
+        kept = select(raw, person)
+        bundle = FigureBundle(person=person, query=query, person_en=name_en, items=kept)
+        bundles.append(bundle)
+        if not kept and google_consecutive_failures == 0:
+            empty_google.append(bundle)
         logger.info("figures person=%s total=%d kept=%d", person, len(raw), len(kept))
 
     # ── 官方源补充层:拉取 → 同管线过滤 → 合并进对应人物 bundle ──
@@ -450,6 +504,31 @@ def fetch_all(
                 b.person, added, replaced, len(b.items),
             )
 
+    # 先完成所有主源和异常兜底，最后才为仍为空的人物补采。缓存命中不占请求数。
+    def supplement_empty() -> None:
+        requests_left = _EMPTY_MAX_TICKERS
+        for bundle in empty_google:
+            ticker = _FINNHUB_FALLBACK_TICKERS.get(bundle.person)
+            if bundle.items or not ticker:
+                continue
+            try:
+                if ticker not in finnhub_cache:
+                    if requests_left <= 0:
+                        continue
+                    requests_left -= 1
+                    finnhub_cache[ticker] = []  # 补采失败时，同一 ticker 不重复请求。
+                    finnhub_cache[ticker] = _fetch_finnhub_company_news(finnhub_client, ticker, *dates)
+                raw = _finnhub_mentions_for_person(
+                    finnhub_cache[ticker], person=bundle.person, name_en=bundle.person_en
+                )
+                bundle.items = select(raw, bundle.person, supplement_for=bundle.person_en)
+                logger.info("figures.empty_supplement person=%s kept=%d", bundle.person, len(bundle.items))
+            except Exception as exc:
+                logger.warning("figures.empty_supplement_failed ticker=%s type=%s", ticker, type(exc).__name__)
+
+    remaining = min(_EMPTY_SECONDS, _EMPTY_CUTOFF_SECONDS - (time.monotonic() - started))
+    if finnhub_client and empty_google and remaining > 0:
+        RuntimeBudget(seconds=remaining).call(supplement_empty, seconds=remaining, fallback=lambda: None)
     return bundles, new_pushed
 
 

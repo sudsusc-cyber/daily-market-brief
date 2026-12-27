@@ -2,8 +2,8 @@
 DeepSeek V4-Flash 客户端封装(M4 起所有 LLM 调用走这里)。
 
 约束(来自 PLAN 第 10 节 + ADR-0001 §3):
-  - 所有调用以"投资框架 system prompt"为基底
-  - system prompt 末尾必须显式注入北京时间(否则模型不知今天日期)
+  - 投资编辑任务默认附带投资框架与北京时间
+  - 翻译和逐条评分等独立任务只接收各自的短指令
   - 输出语言:简体中文,平实自然,不要 AI 腔
   - 失败不抛异常,返回 None,让上层降级到原始数据展示
   - 每次调用记录 input/output/reasoning tokens(M4 验收"每天 ≤ ¥0.5")
@@ -38,7 +38,7 @@ _BUY_RULES_CONTEXT = "\n".join(
     for strategy in BUY_STRATEGIES
 )
 
-# PLAN 第 10 节"投资上下文",所有 LLM 调用必须以此作为 system prompt 开头
+# PLAN 第 10 节的投资编辑上下文
 INVESTMENT_FRAMEWORK = f"""\
 你是为开源(一位中国财务从业者、业余价值投资者)服务的私人投资信息助手。
 
@@ -203,6 +203,7 @@ class LLMClient:
         *,
         task_extra: str | None = None,
         system_override: str | None = None,
+        task_only: bool = False,
         max_tokens: int = 2048,
         temperature: float = 0.3,
         timeout: int = 45,
@@ -214,8 +215,8 @@ class LLMClient:
         失败返回 LLMResponse(text=None, error=...),不抛异常。
 
         - system_override:若传入则**完全替换** INVESTMENT_FRAMEWORK 基础 prompt
-          (用于主题生成等需要纯文学风格的场景);为 None 维持原行为
-          (system = INVESTMENT_FRAMEWORK + 时间 + task_extra)
+          (用于主题生成等需要纯文学风格的场景)，优先于 task_only。
+        - task_only:只把 task_extra 作为指令。默认附带投资框架与北京时间。
         - top_p:可选 nucleus sampling;为 None 使用模型默认
         - thinking:显式开关 DeepSeek 思考模式。None 保留服务端默认;
           False 用于翻译、格式化摘要等确定性任务，避免思考 token
@@ -226,6 +227,8 @@ class LLMClient:
         """
         if system_override is not None:
             system = system_override
+        elif task_only:
+            system = (task_extra or "").strip()
         else:
             system = build_system_prompt(task_extra=task_extra)
         remaining = self._remaining_seconds()

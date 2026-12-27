@@ -601,6 +601,11 @@ class TestVoiceThrottling:
         # 同 score=4, P0 优先于 P2
         assert out[0].person == "黄仁勋"
 
+    def test_empty_people_never_consume_display_slots(self) -> None:
+        summaries = [FigureSummary(person=f"未通过{i}") for i in range(4)]
+        summaries += [self._summary(name, [("明确观点", 4)]) for name in ["苏妈", "巴菲特", "奥特曼"]]
+        assert {row.person for row in select_voice_summaries(summaries)} == {"苏妈", "巴菲特", "奥特曼"}
+
     def test_all_empty_still_empty(self) -> None:
         summaries = [
             FigureSummary(person="黄仁勋", person_en="Jensen Huang", items=[]),

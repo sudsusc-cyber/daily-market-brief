@@ -76,7 +76,7 @@ def test_sentiment_prior_observation_header_compensates_trailing_letter_spacing(
         generated_at=datetime(2026, 8, 28, 7, 0, tzinfo=UTC),
         sentiment=sentiment,
     )
-    assert '上&nbsp;</span><span style="letter-spacing:0">期</span>' in html
+    assert '前&nbsp;</span><span style="letter-spacing:0">值</span>' in html
 
 
 def test_holdings_table_renders_intrinsic_value_before_signal() -> None:

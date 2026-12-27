@@ -7,6 +7,11 @@ from datetime import date, datetime
 from src.processors.announcement_context import action_context, requires_action_context
 from src.processors.editorial_evidence import digest_navigation, editorial_issue, status_has_scope
 from src.processors.event_semantics import document_types, has_event
+from src.processors.excerpt_policy import (
+    choose_company_excerpt,
+    measured_change,
+    promotional_announcement,
+)
 from src.processors.html_safe import strip_all_tags
 from src.processors.technical_context import (
     context_allows,
@@ -39,7 +44,10 @@ def reporting_text(text: str) -> str:
 
 
 def strip_source_prefix(text: str) -> str:
-    """Recognize a domain masthead by delimiter syntax, never prose attribution."""
+    """Remove a masthead or a fused heading only at the start of a report."""
+    # A flattened heading can join the first company name in an RSS summary.
+    # Require the adjacent company and ticker. Never guess split decimals.
+    text = re.sub(r"^(?:Key Takeaways|要点[：:]\s*)(?=[A-Z][a-zA-Z&-]+\s*[（(][A-Z]{1,6}(?::[A-Z]{2,8})?[）)])", "", text)
     return re.sub(r"^(?:https?://)?(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[\w/-]*)?\s*(?:--|—|–|\|)\s*", "", text).strip()
 
 
@@ -273,10 +281,29 @@ def dependent_excerpt(text: str) -> bool:
     return bool(re.match(r"(?:These|Those|The)\s+(?:attacks?|deals?|transactions?|moves?|measures?|decisions?)\b|(?:这些|上述|该笔|这一)(?:袭击|交易|措施|决定)|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Yesterday|This|That|It)\b.{0,45}\b(?:relief|respite|reaction|reprieve)\b|(?:周[一二三四五六日]|这|其|昨日|今日).{0,25}(?:缓解|喘息|反应)", text, re.I))
 
 
+# An explicitly labelled list of other stories is not the title's standfirst.
+# Do not split ordinary conjunctions, semicolons or "Also, ..." reporting.
+_OTHER_STORIES = re.compile(
+    r'(?:^|[.!?。！？;；\n])\s*(?:Plus|Also|Elsewhere|In other news|Also in (?:the )?news|'
+    r'Other headlines|More stories|另讯|其他要闻|其他新闻|另见|另外|此外)\s*[:：]', re.I)
+_EDITION_LABEL = re.compile(
+    r'^(?:The )?(?:Morning|Evening|Afternoon|Daily|Weekly|Weekend|Monthly) '
+    r'(?:[\w-]+ ){0,3}(?:Report|Briefing|Digest|Roundup|Bulletin|Newsletter|Wrap)\s*[:：]\s*', re.I)
+_SERIES_TAIL = re.compile(
+    r'\s+[|｜]\s+(?:(?:20\d\d|Daily|Weekly|Monthly|Annual|Morning|Evening)\s+'
+    r'(?:[A-Z][\w-]*,? |and |& ){0,10}(?:Outlook|Briefing|Digest|Newsletter|Roundup|Bulletin)'
+    r'|(?:20\d\d年?|每日|每周|年度)\s*[^。！？|｜\d]{1,28}(?:展望|简报|周报|快讯))$')
+
+
 def editorial_headline_excerpt(text: str) -> str:
     """An exact headline span without delimited format labels or video credits."""
     start = re.match(r"(?:(?:FULL|EXCLUSIVE|LIVE)\s+(?:INTERVIEW|REPORT|COVERAGE)|BREAKING\s+NEWS)\s*[:：]\s*", text, re.I)
     cleaned = text[start.end():] if start else text
+    cleaned = _EDITION_LABEL.sub('', cleaned, count=1)
+    tail = _SERIES_TAIL.search(cleaned)
+    if tail and not re.search(r'\b(?:revenue|profit|earnings|sales|guidance|rating|cuts?|raises?|'
+                              r'changes?|revises?|warns?)\b|营收|利润|评级|上调|下调', tail[0], re.I):
+        cleaned = cleaned[:tail.start()]
     # Publisher stock-page credits can be truncated at an exchange symbol.
     # Recover the intact statement before that delimited, nominal listing tail.
     from src.processors.news_presentation import _EXCHANGES
@@ -443,13 +470,54 @@ def undated_immediate_leadership_change(item, text: str) -> bool:
         return True
 
 
+# A military strike and a labour strike are different events. Require a
+# concrete incident in the headline and an unqualified reference in the lead.
+_INCIDENT = re.compile(
+    r'\b(?:(?:drone|missile|rocket|air|military|deadly)[ -](?:strike|attack|raid)|'
+    r'airstrike|bombing|shelling|(?:attack|raid) (?:on|in|at|near|kills?|hits?))\b'
+    r'|无人机袭击|空袭|导弹袭击|爆炸袭击', re.I)
+_INCIDENT_REFERENCE = re.compile(
+    r'\b(?:(?:for|behind|over|the|this|that)\s+(?:attack|strike|raid|incident)'
+    r'|(?:claim(?:s|ed)?|den(?:y|ies|ied)|accept(?:s|ed)?|takes?|took) (?:(?:full|any) )?responsibility)'
+    r'\b(?=\s*(?:[.!?;]|$|(?:,\s*)?(?:as|amid|while|but|and|saying)\b))'
+    r'|(?:此次|这次|这起|该起)(?:袭击|事件)|(?:声称|宣称|宣布|承认|否认)对此负责', re.I)
+
+
+def _is_macro_report(item) -> bool:
+    # Original collector items and reconstructed audit rows need the same
+    # source span when a title contains the only number or incident identity.
+    from src.collectors.macro_news import MacroNewsItem
+
+    return isinstance(item, MacroNewsItem) or bool(getattr(item, 'macro_topic', None))
+
+
+def _needs_incident_title(item, title: str, lead: str) -> bool:
+    if not (_INCIDENT.search(title) and _INCIDENT_REFERENCE.search(lead) and not _INCIDENT.search(lead)):
+        return False
+    return _is_macro_report(item)
+
+
 def publishable_excerpt(item, text: str) -> bool:
+    return _publishable_span(item, text, with_title=False)
+
+
+def _publishable_span(item, text: str, *, with_title: bool) -> bool:
     title = plain_source(str(getattr(item, 'title', '') or ''))
+    if _OTHER_STORIES.search(text):
+        return False
+    if text == title and (_EDITION_LABEL.match(title) or _SERIES_TAIL.search(title)) and editorial_headline_excerpt(title):
+        return False
     # An exact first sentence can still reverse the source's meaning when the
     # next sentence reports that the announced action immediately failed.
     # Keep the complete source span (and a checked translation of it) or omit
     # this item; publishing the first sentence alone states the opposite event.
     summary = plain_source(str(getattr(item, 'summary', '') or ''))
+    # A second wire dateline can mask a missing issuer after HTML stripping.
+    if (getattr(item, 'holding_ticker', None) and re.search(r'/\s*[,，;；]', text)
+            and any(re.match(r'^[,，;；]', reporting_text(part)) for part in sentences(text))):
+        return False
+    if not with_title and text != title and text in summary and _needs_incident_title(item, title, text):
+        return False
     summary_parts = sentences(summary)
     if (len(summary_parts) > 1 and text == summary_parts[0]
             and re.search(r'\b(?:truce|cease[ -]?fire|agreement)\b|停火|协议', text, re.I)
@@ -458,6 +526,9 @@ def publishable_excerpt(item, text: str) -> bool:
     for field in ('summary', 'snippet'):
         raw = plain_source(str(getattr(item, field, '') or ''))
         if text != title and digest_navigation(raw) and text in raw:
+            return False
+        other = _OTHER_STORIES.search(raw)
+        if other and text not in title and text in raw[other.start():] and text not in raw[:other.start() + 1]:
             return False
     from src.processors.investment_relevance import ambiguous_money_claim, long_term_noise_reason
 
@@ -485,11 +556,11 @@ def publishable_excerpt(item, text: str) -> bool:
             and status_has_scope(item, text))
 
 
-def macro_geography_context(item) -> str:
-    """Keep adjacent immutable fields when a standfirst loses title geography.
+def macro_geography_context(item, *, include_title_quantities: bool = True) -> str:
+    """Keep adjacent immutable fields when a standfirst loses the event or its scope.
 
     This is the exact title/newline/summary source span, never an inferred country
-    prefix. Both fields must independently qualify as publishable source prose.
+    prefix. Check both fields for completeness and validate the combined span.
     """
     from src.processors.macro_events import extract_event
 
@@ -502,16 +573,15 @@ def macro_geography_context(item) -> str:
     # Standfirsts often refer back to the title's instrument, not its country.
     # Preserve the exact adjacent fields rather than inventing an antecedent.
     referential = re.search(r'\b(?:the single currency|this currency|the currency|the metal|the index|the benchmark)\b|这一单一货币|该货币|这一货币|该指数|该金属|这一基准', summary, re.I)
-    from src.collectors.macro_news import MacroNewsItem
-
-    title_quantities = (isinstance(item, MacroNewsItem) and bool(re.search(r'\d', title))
+    title_quantities = (include_title_quantities and _is_macro_report(item) and bool(re.search(r'\d', title))
                         and not re.search(r'\d', summary)
                         and not re.match(r'Latest .*News and Analysis|.*: Markets Wrap$', title, re.I))
-    context_needed = bool(missing or title_quantities or referential or dependent_excerpt(summary))
+    incident = _needs_incident_title(item, title, summary)
+    context_needed = bool(missing or title_quantities or referential or dependent_excerpt(summary) or incident)
     combined = title + '\n' + summary
     if (context_needed and len(combined) <= 900
             and publishable_excerpt(item, title)
-            and (publishable_excerpt(item, summary) or (dependent_excerpt(summary)
+            and (_publishable_span(item, summary, with_title=True) or (dependent_excerpt(summary)
                  and complete_excerpt(summary) and not editorial_issue(summary)
                  and not promotional_prose(summary)))
             and publishable_excerpt(item, combined)):
@@ -549,7 +619,8 @@ def factual_excerpt(item) -> str:
     headline = editorial_headline_excerpt(title)
     if headline and publishable_excerpt(item, headline):
         return headline
-    if (re.search(r"\b(?:global leader|leading (?:technology|provider)|first company capable|through your|not your)\b", summary, re.I)
+    if (not getattr(item, "holding_ticker", None)
+            and re.search(r"\b(?:global leader|leading (?:technology|provider)|first company capable|through your|not your)\b", summary, re.I)
             and publishable_excerpt(item, title) and not re.search(r"\byour\b", title, re.I)):
         return title
     if navigation_headline(title):
@@ -584,8 +655,7 @@ def factual_excerpt(item) -> str:
     # Macro policy/market reports are not company operating announcements.
     # Keep their exact factual summary (including quantity and time horizon),
     # rather than silently reducing every unfamiliar event to its headline.
-    from src.collectors.macro_news import MacroNewsItem
-    macro_report = isinstance(item, MacroNewsItem)
+    macro_report = _is_macro_report(item)
     context = macro_geography_context(item) if macro_report else ''
     if context:
         return context
@@ -597,21 +667,35 @@ def factual_excerpt(item) -> str:
             and not re.search(r'Latest .*News and Analysis|How we got here|The (?:real|main) (?:prize|story|takeaway)\b', title, re.I)
             and publishable_excerpt(item, title)):
         return title
+    company_report = not macro_report and bool(getattr(item, 'holding_ticker', None))
+    measured = []
     for sentence in publication_candidates(item, plain_source(summary)):
         if (publishable_excerpt(item, sentence)
-                and len(sentence) >= 30 and (macro_report or business_fact(sentence)) and not _PRICE_EDITORIAL.search(sentence)
+                and len(sentence) >= 30 and not _PRICE_EDITORIAL.search(sentence)
                 and not (getattr(item, 'holding_ticker', None) and analyst_opinion(sentence))
                 and sentence not in title and title not in sentence):
-            eligible.append(sentence)
+            if macro_report or business_fact(sentence):
+                eligible.append(sentence)
+            elif company_report and not business_fact(title) and measured_change(title, sentence):
+                measured.append(sentence)
+    if not eligible and measured:
+        return measured[0]
+    usable = (eligible and company_report and publishable_excerpt(item, title)
+              and not _PRICE_EDITORIAL.search(title) and not analyst_opinion(title))
     # When a recap contains an explicit fresh update, lead with that update.
     for sentence in eligible:
         if re.search(r'\btoday\b|\byesterday\b|今日|昨日|今天|昨天', sentence, re.I):
+            if usable and promotional_announcement(title, sentence):
+                return title
             return sentence
     # Prefer the reported financial result over a sentence merely announcing
     # the earnings date; source-company binding is supplied by the collector.
     for sentence in eligible:
         if re.search(r"earnings|revenue|sales|每股|营收|利润", sentence, re.I) and re.search(r"[$%]|美元|%", sentence):
             return sentence
+    if eligible and company_report:
+        return choose_company_excerpt(title if usable else '', eligible,
+                                      names_holding=lambda text: holding_in_excerpt(text, item.holding_ticker))
     if eligible:
         return eligible[0]
     title_sentences = sentences(title)

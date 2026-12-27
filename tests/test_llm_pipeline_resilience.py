@@ -55,7 +55,7 @@ def _figure_bundle() -> FigureBundle:
         query="Buffett",
         person_en="Warren Buffett",
         items=[FigureMention(
-            title="Buffett said capital allocation will change",
+            title="Warren Buffett said capital allocation will change",
             snippet="He said the company will change its capital allocation.",
             published_at=_NOW,
             url="https://example.com/buffett",

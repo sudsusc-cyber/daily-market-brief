@@ -14,6 +14,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from src.collectors.macro_news import MacroFeedBundle, MacroNewsItem
+from src.processors.editorial_rules import MACRO, record_choice, report_card
 from src.processors.html_safe import (
     FOOTNOTE_ANCHOR_STYLE,
     FOOTNOTE_RE,
@@ -28,10 +29,8 @@ from src.processors.macro_events import _is_data_release, edition_events
 from src.processors.macro_topics import macro_importance
 from src.processors.news_selection import macro_candidate
 from src.processors.source_grounding import (
-    INSTRUCTION,
     grounded_text,
     recover_selected_translations,
-    source_prompt,
 )
 from src.utils.email_typography import EMAIL_EDITORIAL_SERIF
 from src.utils.news_facts import canonical_fact
@@ -58,50 +57,10 @@ class MacroNewsSummary:
     evidence: list[dict] = field(default_factory=list)
     selection_audit: list[dict] = field(default_factory=list)
     content_rejections: list[str] = field(default_factory=list)
+    is_silence: bool = False
 
 
-_TASK_INSTRUCTION = """\
-任务:从下列过去 24 小时各财经媒体头条中,筛选出**真正影响全球市场或重大经济**的
-头版级新闻,然后按具体主题合并成中文段落。
-
-【筛选标准】
-
-只保留:
-- 央行政策(Fed / ECB / BOJ / PBOC 利率决议或会议纪要)
-- 重大地缘政治(中美 / 台海 / 欧洲 / 中东冲突)
-- 影响万亿级资产的监管变动
-- 宏观数据(非农 / CPI / GDP / PMI)
-- 系统性风险事件
-
-排除:个股新闻、行业评论、二手观点、人物花边、政治选举日常
-
-【输出结构】
-
-把筛选后的新闻按具体主题归类，每个主题只能出现一段。
-同类项必须合并，不能按媒体、输入顺序、原始段落或来源数量拆开。
-最多输出三个最重要的主题段落，按重要性由高到低排列；不足三个时不凑数。
-优先重大政策决定、关键经济数据、系统性风险和重大地缘变化；次要行业新闻与评论让位。
-先确定主题重要性再取前三个，不按来源或输入顺序截取。
-
-每段格式严格为:
-  <p><strong>主题词。</strong>完整事实叙述,段末用 <sup>[N]</sup> 标注脚注。</p>
-  每段选最重要的1-3项事实，正文尽量控制在220字以内；只取有意义的完整事实，不截句或合并不同事实。
-
-- 使用具体主题词，如中美关系 / 美债市场 / 中东局势 / 国防开支；避免重复“宏观动态”
-- 主题词后用句号分隔正文(不是冒号)
-- 同主题的所有入选来源放在同一段，段末汇集脚注；等价事实可保留多个来源
-- 同主题不代表同一事实：数字、日期、对象或状态不同的更新必须保留，不能合成新事实
-- <sup>[N]</sup> 中的 N 是阿拉伯数字(如 [1]、[2]),**不要**写成 [#1] 或 [#N];
-  N 必须等于下面"输入数据"里这条新闻的"#" 编号(我已预编号)
-
-【风格】
-
-- 平实陈述事实,不评论、不展望
-- 数字用阿拉伯数字
-- 不写"今日宏观主要看点"等导语
-- 不要前言、总结
-- 输出只有 <p> 标签；一个主题一段，相同主题不得重复出现
-"""
+_TASK_INSTRUCTION = MACRO.instruction()
 
 
 _SILENCE_INSTRUCTION = """\
@@ -162,7 +121,7 @@ def _format_input(bundles: list[MacroFeedBundle]) -> tuple[str, list[MacroNewsIt
         for it in [item for item in b.items if macro_candidate(item)][:24]:
             flat_items.append(it)
             n = len(flat_items)
-            lines.append(f"  #{n}. 原始标题={it.title} {source_prompt(it)}\n原始摘要={it.summary}")
+            lines.append(report_card(n, it))
     return "\n".join(lines), flat_items
 
 
@@ -230,7 +189,7 @@ def _rebuild_safe_html(
                 if rejections is not None:
                     rejections.append(f"index={index} reason=unsafe_url")
                 continue
-            supported, mapping = grounded_text(claim, [item])
+            supported, mapping = grounded_text(claim or None, [item])
             if not supported or not mapping:
                 if rejections is not None:
                     rejections.append(f"index={index} reason=no_verified_excerpt")
@@ -375,23 +334,19 @@ def summarize(
     if not bundles:
         return None
     payload, flat_items = _format_input(bundles)
-    if not payload.strip():
-        return None
+    if not flat_items:
+        return MacroNewsSummary("", is_silence=True) if any(b.items and not b.error for b in bundles) else None
     last_error: str | None = None
     recovery_attempted = False
     audit = [{"phase": "candidate_window", "available": sum(len(b.items) for b in bundles if not b.error),
               "considered": len(flat_items), "per_source_limit": 24}]
     for attempt in range(1, _MAX_SUMMARY_ATTEMPTS + 1):
-        task_instruction = _TASK_INSTRUCTION + INSTRUCTION
+        task_instruction = _TASK_INSTRUCTION
         if attempt > 1:
-            task_instruction += """
-
-【重试修正】上一次输出为空或没有带有效来源脚注。这次必须直接输出
-按具体主题合并的 <p> 段落，同主题只能一段，每段至少包含一个来自输入编号的 <sup>[N]</sup>。
-"""
+            task_instruction += "\n重试修正。只写输入中的有效编号，不重复。无合格稿写 0。"
         resp = client.chat(
             payload,
-            task_extra=task_instruction,
+            task_extra=task_instruction, task_only=True,
             max_tokens=2000,
             temperature=0.2,
             thinking=False,
@@ -406,11 +361,18 @@ def summarize(
 
         evidence = []
         rejections = []
-        indexes = list(dict.fromkeys(footnote_idx(m) for m in FOOTNOTE_RE.finditer(resp.text)))
+        raw = resp.text.strip()
+        picks = record_choice(raw, range(1, len(flat_items) + 1), audit, attempt=attempt)
+        if picks == ():
+            return MacroNewsSummary("", selection_audit=audit, is_silence=True)
+        if picks is not None:
+            # One rank per source. The composition layer alone decides topics.
+            raw = "\n\n".join(f"[{i}]" for i in picks)
+        indexes = list(dict.fromkeys(footnote_idx(m) for m in FOOTNOTE_RE.finditer(raw)))
         selected = [flat_items[i - 1] for i in indexes if 1 <= i <= len(flat_items)]
         if not recovery_attempted:
             recovery_attempted = recover_selected_translations(selected, client=client, audit=audit, max_attempts=2)
-        body_html, footnotes = _rebuild_safe_html(resp.text.strip(), flat_items, evidence,
+        body_html, footnotes = _rebuild_safe_html(raw, flat_items, evidence,
                                                 editorial_order=True, rejections=rejections, selection_audit=audit)
         if body_html:
             logger.info(

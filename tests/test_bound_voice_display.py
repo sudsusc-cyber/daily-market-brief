@@ -5,7 +5,8 @@ def test_surname_is_elided_only_with_same_source_binding_and_speech_act_stays():
     text = 'Smith 警告称，过度限制可能加快替代技术的发展。'
     binding = {'person': 'Jane Smith', 'kind': 'resolved_surname', 'full_name': 'Jane Smith'}
     assert voice_text(text, 'Jane Smith') == text
-    assert voice_text(text, 'Jane Smith', binding=binding) == '警告称，过度限制可能加快替代技术的发展。'
+    assert voice_text(text, 'Jane Smith', binding=binding) == '过度限制可能加快替代技术的发展。'
+    assert voice_text(text, 'Jane Smith', binding=binding, _version=27) == '警告称，过度限制可能加快替代技术的发展。'
     assert voice_text(text, 'John Smith', binding=binding) == text
     assert voice_text('John ' + text, 'Jane Smith', binding=binding) == 'John ' + text
     assert voice_text(text, 'Jane Smith', binding=binding, _version=15) == text
@@ -22,7 +23,8 @@ def test_presentation_replay_keeps_legacy_byline_behavior():
     text = 'Smith 警告称，过度限制可能加快替代技术的发展。'
     row = {'presentation_version': PRESENTATION_VERSION, 'presentation_speaker': 'Jane Smith',
            'speaker_attribution': {'person': 'Jane Smith', 'kind': 'resolved_surname', 'full_name': 'Jane Smith'}}
-    assert replay_presentation(text, row) == '警告称，过度限制可能加快替代技术的发展。'
+    assert replay_presentation(text, row) == '过度限制可能加快替代技术的发展。'
+    assert replay_presentation(text, dict(row, presentation_version=27)) == '警告称，过度限制可能加快替代技术的发展。'
     assert replay_presentation(text, dict(row, presentation_version=15)) == text
 
 

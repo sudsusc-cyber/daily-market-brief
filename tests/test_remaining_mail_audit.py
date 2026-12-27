@@ -146,8 +146,9 @@ YES = f'▦ 1: yes | score=5 | {FACT}'
 
 def test_figure_content_rejection_keeps_verified_neighbor_and_does_not_retry_selection():
     client = llm(YES + '\n▦ 2: yes | score=5 | 没有原文支持的断言', None)
-    result = filter_one(figure_bundle([mention(FACT), mention('Jensen said a cloud deal was announced', '2')]), client=client)
-    assert [row.text for row in result.items] == [FACT]
+    result = filter_one(figure_bundle([mention(FACT), mention('Jensen Huang said a cloud deal was announced', '2')]), client=client)
+    assert [row.history_text for row in result.items] == [FACT]
+    assert [row.text for row in result.items] == [FACT.removeprefix("黄仁勋明确表示")]
     assert result.error and result.content_rejections and not result.processing_error
     assert client.chat.call_count == 3  # selection is not retried; unresolved translation is
     assert "逐条翻译" in client.chat.call_args_list[1].kwargs["task_extra"]
@@ -155,8 +156,9 @@ def test_figure_content_rejection_keeps_verified_neighbor_and_does_not_retry_sel
 
 
 def test_figure_partial_protocol_then_timeout_preserves_supported_item_and_marks_processing_error():
-    result = filter_one(figure_bundle([mention(FACT), mention('Jensen said another cloud deal was announced', '2')]), client=llm(YES, None))
-    assert [row.text for row in result.items] == [FACT]
+    result = filter_one(figure_bundle([mention(FACT), mention('Jensen Huang said another cloud deal was announced', '2')]), client=llm(YES, None))
+    assert [row.history_text for row in result.items] == [FACT]
+    assert [row.text for row in result.items] == [FACT.removeprefix("黄仁勋明确表示")]
     assert result.processing_error and result.error
 
 
@@ -164,7 +166,8 @@ def test_figure_duplicate_decisions_are_not_published_but_independent_facts_surv
     other = '黄仁勋明确表示将投资200亿美元建设数据中心。'
     response = YES + '\n▦ 1: no | score=1 | 不收录\n▦ 2: yes | score=5 | ' + other
     result = filter_one(figure_bundle([mention(FACT), mention(other, '2')]), client=llm(response, response))
-    assert [row.text for row in result.items] == [other]
+    assert [row.history_text for row in result.items] == [other]
+    assert [row.text for row in result.items] == [other.removeprefix("黄仁勋明确表示")]
     assert result.processing_error
 
 
@@ -172,7 +175,8 @@ def test_figure_exact_duplicate_deduplicates_but_changed_amount_survives():
     other = FACT.replace('100', '200')
     response = YES + '\n▦ 2: yes | score=5 | ' + FACT + '\n▦ 3: yes | score=5 | ' + other
     result = filter_one(figure_bundle([mention(FACT), mention(FACT, '2'), mention(other, '3')]), client=llm(response))
-    assert [row.text for row in result.items] == [FACT, other]
+    assert [row.history_text for row in result.items] == [FACT, other]
+    assert [row.text for row in result.items] == [v.removeprefix("黄仁勋明确表示") for v in [FACT, other]]
     assert not result.error
 
 

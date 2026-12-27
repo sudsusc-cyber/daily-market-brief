@@ -41,6 +41,11 @@ class MacroEvent:
 OBJECTS = {
     "us_bonds": r"Treasuries|Treasury (?:yields?|bonds?|debt|selloff)|U\.?S\.? (?:government )?(?:bonds?|yields?|debt)|美债|美国国债",
     "policy_rates": r"(?:benchmark|interest|policy) rates?|基准利率|政策利率|降息|加息",
+    "monetary_operations": (
+        r"quantitative (?:tightening|easing)|balance[- ]sheet (?:runoff|reduction)|"
+        r"(?:shrink|reduce|expand) (?:its |the )?balance sheet|asset purchase program\w*|"
+        r"缩表|扩表|(?:缩减|扩大)资产负债表|资产负债表(?:缩减|扩张)|量化(?:宽松|紧缩)|资产购买计划"
+    ),
     "inflation": r"inflation|\bCPI\b|\bPCE\b|通胀|物价指数",
     "employment": r"payrolls?|\b(?:un)?employment\b|labor market|\bjobs?\b|非农|失业|就业",
     "growth": r"\bGDP\b|\bPMI\b|economic growth|recession|pro.growth|经济增长|经济衰退|增长政策|促增长",
@@ -102,6 +107,7 @@ REGIONS.update({
 TOPICS = {
     "us_bonds": "美债市场",
     "policy_rates": "货币政策",
+    "monetary_operations": "货币政策",
     "inflation": "通胀数据",
     "employment": "就业市场",
     "growth": "经济增长",
@@ -231,6 +237,10 @@ def extract_event(text: str) -> MacroEvent:
         if family == "budget" and not any(s.value == "public_authority" for s in local_actors):
             continue
         if family == "defense" and not any(s.value == "spending" for s in local_actions):
+            continue
+        if family == "monetary_operations" and (
+                not any(s.value == "central_bank" for s in local_actors)
+                or any(s.value == "corporate" for s in local_actors)):
             continue
         if family == "policy_rates" and not (
             any(s.value == "central_bank" for s in local_actors)

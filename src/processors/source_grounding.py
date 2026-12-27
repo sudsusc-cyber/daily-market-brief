@@ -21,6 +21,7 @@ from src.processors.announcement_context import (
     requires_action_context,
 )
 from src.processors.editorial_evidence import analysis_source, editorial_issue
+from src.processors.editorial_rules import meaning_issues
 from src.processors.html_safe import is_safe_url
 from src.processors.news_presentation import PRESENTATION_VERSION, present
 from src.processors.news_selection import (
@@ -77,6 +78,12 @@ def source_sentences(item) -> list[str]:
     if geographic_context:
         from src.collectors.macro_news import MacroNewsItem
 
+        if (not isinstance(item, MacroNewsItem) and getattr(item, 'macro_topic', None)
+                and not macro_geography_context(item, include_title_quantities=False)):
+            # Older archives sometimes published the complete numerical
+            # headline by itself. Never accept the numberless lead instead.
+            # The joined span above already checked the title in isolation.
+            return [geographic_context, plain_source(item.title)]
         if isinstance(item, MacroNewsItem) or getattr(item, 'macro_topic', None):
             # A cached narrow excerpt or a model quoting only the standfirst
             # cannot discard the context required by this macro publication.
@@ -100,7 +107,7 @@ def checked_excerpt(item) -> tuple[str, str]:
     translated = plain_source(str(getattr(item, "translated_excerpt", "") or getattr(item, "translated_title", "")))
     if (excerpt in source_sentences(item) and chinese_prose(translated) and complete_excerpt(translated, getattr(item, 'source', ''))
             and translated != excerpt
-            and not translation_errors(excerpt, translated)):
+            and not translation_errors(excerpt, translated) and not meaning_issues(excerpt, translated)):
         return excerpt, translated
     return "", ""
 
@@ -111,8 +118,11 @@ def source_prompt(item) -> str:
     return f"完整证据片段={raw} / 译文参考={translated or '待翻译；请按原文选稿'}"
 
 
-def grounded_text(claim: str, items: list) -> tuple[str, list[dict]]:
-    claim = plain_source(claim).strip()
+def grounded_text(claim: str | None, items: list) -> tuple[str, list[dict]]:
+    # A number-only choice has no free-form claim. Take the original approved
+    # span through exactly the same language and evidence checks as a quotation.
+    ranked = claim is None
+    claim = plain_source(claim or "").strip()
     candidates = [
         item for item in items if is_safe_url(getattr(item, "url", "")) and source_text(item) and not old_event_recap(item)
     ]
@@ -120,6 +130,8 @@ def grounded_text(claim: str, items: list) -> tuple[str, list[dict]]:
         return "", []
     selected = []
     for item in candidates:
+        if ranked:
+            break
         for sentence in source_sentences(item):
             if sentence == plain_source(item.title) and factual_excerpt(item) != sentence:
                 continue
@@ -145,7 +157,8 @@ def grounded_text(claim: str, items: list) -> tuple[str, list[dict]]:
             for item in candidates
             if str(getattr(item, "title", "")).strip()
         ]
-        logger.warning("news.source_extract_fallback candidates=%d", len(selected))
+        if not ranked:
+            logger.warning("news.source_extract_fallback candidates=%d", len(selected))
     if not selected:
         return "", []
     evidence = []
@@ -195,7 +208,7 @@ def grounded_text(claim: str, items: list) -> tuple[str, list[dict]]:
                     validated_text=validated,
                     source_name=source_name,
                     presentation_operations=presentation.operations,
-                    publication_path="source_fallback" if fallback else "selected_excerpt",
+                    publication_path="source_fallback" if fallback and not ranked else "selected_excerpt",
                     source_kind=source_kind,
                 )
             )
@@ -225,7 +238,8 @@ def publication_diagnostic(item) -> dict:
     if not excerpt:
         errors.append("no_publishable_source_excerpt")
     elif not chinese_prose(excerpt) and not checked_excerpt(item)[1]:
-        errors.extend(translation_errors(excerpt, translated) if translated else ["missing_translation"])
+        errors.extend(translation_errors(excerpt, translated) + meaning_issues(excerpt, translated)
+                      if translated else ["missing_translation"])
     candidate = present(checked_excerpt(item)[1] or excerpt, source_name=getattr(item, "source", ""), original_text=excerpt).text
     if candidate:
         if not chinese_prose(candidate):

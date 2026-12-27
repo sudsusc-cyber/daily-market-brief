@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from src.collectors.figures import FigureMention
-from src.processors.figure_filter import _recover_selected, _RecoveryBudget
+from src.processors.figure_filter import _PendingVoice, _recover_batch, _RecoveryBudget
 
 
 def test_recovery_retries_only_unresolved_selected_sources(monkeypatch):
@@ -20,8 +20,8 @@ def test_recovery_retries_only_unresolved_selected_sources(monkeypatch):
     monkeypatch.setattr('src.processors.translator.translate_in_place_news',translate)
     budget=_RecoveryBudget()
     audit=[]
-    parsed=SimpleNamespace(rejected_indexes={1:'translation_unavailable',2:'translation_unavailable'})
-    assert _recover_selected(items,parsed,client=object(),budget=budget,audit=audit)
+    group = _PendingVoice(items, audit, lambda: None)
+    assert _recover_batch([group], client=object(), budget=budget)
     assert calls == [items,[items[1]]]
     assert budget.calls == 0
     assert audit[0]['recovered'] == 2
@@ -35,11 +35,11 @@ def test_exhaustion_is_bounded_and_preserves_all_attempt_diagnostics(monkeypatch
     monkeypatch.setattr('src.processors.translator.translate_in_place_news',fail)
     budget=_RecoveryBudget()
     audit=[]
-    parsed=SimpleNamespace(rejected_indexes={1:'translation_unavailable'})
-    assert _recover_selected([source],parsed,client=object(),budget=budget,audit=audit)
+    group = _PendingVoice([source], audit, lambda: None)
+    assert _recover_batch([group], client=object(), budget=budget)
     assert budget.calls == 0 and audit[0]['recovered'] == 0
     assert all('TimeoutError' in a['error'] for a in audit[0]['attempts'])
-    assert not _recover_selected([source],parsed,client=object(),budget=budget,audit=audit)
+    assert not _recover_batch([group], client=object(), budget=budget)
 
 
 
