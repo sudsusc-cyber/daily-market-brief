@@ -593,6 +593,60 @@ def test_render_email_renders_daily_sentiment_gauge() -> None:
     assert html.count("▼") == 1
 
 
+def _mood_email(score, previous=None):
+    metric = SimpleNamespace(
+        name="VIX", unit="", stale_from=None, error=None, current=18.0, prior=17.0, delta=1.0
+    )
+    return render_email(
+        signals=[_one_signal()],
+        generated_at=datetime(2025, 8, 5, tzinfo=UTC),
+        sentiment=SimpleNamespace(metrics=[metric]),
+        sentiment_verdict={"score": score, "argument": "波动放缓。"},
+        previous_sentiment_score=previous,
+    )
+
+
+@pytest.mark.parametrize("score,previous", [(62.5, 58.1), (52.6, 51.4), (38.9, 58.1), (49, 50.2)])
+def test_previous_marker_preserves_pointer_and_matches_previous_score(score, previous):
+    doc = BeautifulSoup(_mood_email(score, previous), "html.parser")
+    axis = doc.select_one("[data-sentiment-pointer-axis]")
+    assert axis.select_one("[rowspan]").get_text(" ", strip=True) == f"前值 {previous}"
+    side = "right" if previous < score else "left"
+    line = axis.select_one(f'td[style*="border-{side}:1px solid"]')
+    assert line is not None and line["height"] == "9"
+    assert axis.select_one('td[width="17"]') is not None
+    cells = axis.tr.find_all("td", recursive=False)
+    widths = [float(cell["width"].rstrip("%")) for cell in cells]
+    assert sum(widths) == pytest.approx(100)
+    pointer = cells.index(axis.select_one("[data-sentiment-pointer-position]"))
+    assert sum(widths[:pointer]) + widths[pointer] / 2 == pytest.approx(score)
+    assert (widths[0] if previous < score else 100 - widths[-1]) == pytest.approx(previous)
+    # 抽去指针行后，色带、气泡、指标表和其余栏目必须与原版相同。
+    baseline = BeautifulSoup(_mood_email(score), "html.parser")
+    axis.decompose()
+    baseline.select_one("[data-sentiment-pointer-axis]").decompose()
+    assert doc == baseline
+
+
+@pytest.mark.parametrize(
+    "score,previous", [(50, 50), (46, 46.1), (18, 0), (95, 100), (0, 3), (100, 96)]
+)
+def test_previous_without_leader_when_too_close_or_near_edge(score, previous):
+    doc = BeautifulSoup(_mood_email(score, previous), "html.parser")
+    axis = doc.select_one("[data-sentiment-pointer-axis]")
+    assert f"前值 {previous}" in axis.get_text(" ", strip=True)
+    assert not axis.select("[rowspan]")
+    assert len(axis.select("[data-sentiment-pointer-glyph]")) == 1
+
+
+def test_invalid_previous_score_preserves_original_html():
+    html = _mood_email(54)
+    assert "前值" not in html
+    for invalid in (float("nan"), float("inf"), True, -1, 101):
+        assert _mood_email(54, invalid) == html
+    assert _mood_email(None, 50) == _mood_email(None)
+
+
 def test_render_email_omits_gauge_when_score_is_missing() -> None:
     """LLM 结论仍可显示；旧数据没有 score 时不渲染空仪表。"""
     sentiment = SimpleNamespace(metrics=[SimpleNamespace(
