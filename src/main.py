@@ -72,6 +72,7 @@ from src.utils.idempotency import already_sent_today
 from src.utils.publication import candidate_sources, published_pending, summary_urls
 from src.utils.runtime_budget import RuntimeBudget, llm_wall_timeout_seconds
 from src.utils.secrets import mask_emails
+from src.utils.sentiment_history import previous_score, save_score
 from src.valuation.models import FreshnessResult, ValuationDisplay
 from src.valuation.morningstar import MorningstarPublicProvider
 from src.valuation.qqqm import cached_qqqm_display, prepare_qqqm_display
@@ -668,6 +669,7 @@ def main() -> int:
         # 加工产物；失败区块使用受控占位语，不展示未经筛选的原始列表。
         sentiment=sentiment_bundle,
         sentiment_verdict=sentiment_verdict,
+        previous_sentiment_score=previous_score(_STATE_DIR, now_bj.date(), sentiment_verdict),
         company_news=cn_bundles,
         company_news_summary=company_news_summary,
         company_news_fallback_note=company_news_fallback_note,
@@ -842,6 +844,9 @@ def main() -> int:
         on_progress=delivery_progress,
     )
     delivery_progress(delivery)
+    # 正式投递已获 SMTP 接受。预览提前返回，定向试发和强制重发不改变前值。
+    if delivery.accepted and not force_send:
+        save_score(_STATE_DIR, now_bj.date(), sentiment_verdict)
     try:
         commit_published_values(
             valuation_displays,

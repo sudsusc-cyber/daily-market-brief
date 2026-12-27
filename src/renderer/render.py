@@ -66,7 +66,33 @@ def _finite_number(value: float | None) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _build_sentiment_gauge(verdict: dict | None) -> dict | None:
+def _previous_marker(score: float, previous: float | None) -> dict | None:
+    """前值标注放在两个箭头共用行的空白处，下降时左右镜像。"""
+    previous = _finite_number(previous)
+    if previous is None or not 0 <= previous <= 100:
+        return None
+
+    # 色带宽 552px。给文字及折线预留约 100px，两个落点至少相距 6px。
+    # 太近或外侧空间不足时，仅在较宽一侧显示读数，避免折线指错位置。
+    left = previous < score
+    space = round(previous if left else 100 - previous, 6)
+    gap = round(abs(score - previous), 6)
+    # 指针吸附在两端时会完整占用最外侧 5%，折线不能挤进该单元格。
+    line = 18 <= space <= 95 and gap >= 1.2
+    if not line:
+        left = score >= 50
+    return {
+        "display": f"{previous:.1f}".rstrip("0").rstrip("."),
+        "side": "left" if left else "right",
+        "line": line,
+        "space": space,
+        "gap": gap,
+    }
+
+
+def _build_sentiment_gauge(
+    verdict: dict | None, previous_score: float | None = None
+) -> dict | None:
     """把 0-100 情绪分数转换成邮件兼容的静态仪表。
 
     不使用 CSS 定位或远程图片：数字气泡、尾巴、黑色箭头与色带共用
@@ -100,7 +126,11 @@ def _build_sentiment_gauge(verdict: dict | None) -> dict | None:
     # 两个箭头使用同一个 5% 宽的标记格。5% 在窄屏邮件中也足够容纳
     # 14px 的彩色尾巴，避免字形溢出后由客户端产生不对称的视觉偏移。
     # 中段标记格中心严格等于 score%;0/100 分时吸附边界。
+    previous = _previous_marker(score, previous_score)
     pointer_region_width = 5.0
+    # 仅当折线落进箭头格时收窄该格，两枚箭头依旧共用本期分数的中线。
+    if previous and previous["line"] and previous["gap"] < pointer_region_width / 2:
+        pointer_region_width = round(previous["gap"] * 1.6, 6)
     if score <= pointer_region_width / 2.0:
         pointer_left = 0.0
         pointer_align = "left"
@@ -131,6 +161,7 @@ def _build_sentiment_gauge(verdict: dict | None) -> dict | None:
         "active_color": _SENTIMENT_COLOR_BY_LABEL[active_label][1],
         "coverage": verdict.get("coverage") if isinstance(verdict.get("coverage"), dict) else None,
         "pointer_percent": score_display,
+        "previous": previous,
         "bubble_layout": {
             "left_width": bubble_left,
             "region_width": bubble_region_width,
@@ -438,6 +469,7 @@ def render_email(
     jiangsu_fuel_alert: Any | None = None,    # JiangsuFuelAlert（调价前 1—2 天）
     # M4 LLM 加工产物
     sentiment_verdict: dict | None = None,           # {verdict, argument}
+    previous_sentiment_score: float | None = None,   # 上一应刊日已投递的同口径综合分
     company_news_summary: Any | None = None,          # CompanyNewsSummary {summary_html, footnotes}
     company_news_fallback_note: str | None = None,    # 个股加工/数据源失败时的受控占位语
     figure_summaries: list[Any] | None = None,        # list[FigureSummary]
@@ -461,7 +493,7 @@ def render_email(
     generated_at = to_beijing(generated_at)
     env = _build_env()
     template = env.get_template("email.html.j2")
-    sentiment_gauge = _build_sentiment_gauge(sentiment_verdict)
+    sentiment_gauge = _build_sentiment_gauge(sentiment_verdict, previous_sentiment_score)
     holdings_counts = {
         "total": len(signals),
         "us": sum(1 for signal in signals if signal.holding.asset_type == "stock" and not signal.holding.ticker.endswith(".HK")),
