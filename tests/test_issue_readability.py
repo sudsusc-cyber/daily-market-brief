@@ -14,13 +14,13 @@ NOW = datetime(2026, 6, 21, tzinfo=UTC)
 NOTE = "报道日期 06-20 · 发言日期未独立确认"
 
 
-def _voices(first, second, second_note=NOTE):
+def _voices(first, second, second_note=NOTE, *, first_note=NOTE):
     summaries = [
         FigureSummary(person=person, person_en=en, items=[
             FigureKeyPoint(text=text, source_name=f"Paper {n}", source_url=f"https://example.org/{n}", date_note=note)
         ])
         for n, (person, en, text, note) in enumerate([
-            ("黄仁勋", "Jensen Huang", first, NOTE),
+            ("黄仁勋", "Jensen Huang", first, first_note),
             ("杰米·戴蒙", "Jamie Dimon", second, second_note),
         ], 1)
     ]
@@ -31,23 +31,32 @@ def _voices(first, second, second_note=NOTE):
     return BeautifulSoup(html, "html.parser")
 
 
-def test_complete_sentence_carries_credit_and_shared_note_once():
+def test_keep_credits_and_links_without_shared_unconfirmed_date():
     doc = _voices("首席执行官黄仁勋表示，公司将增加投资。", "杰米·戴蒙警告，利率仍有上升风险")
     text = doc.get_text()
-    for fragment in ("黄仁勋", "杰米·戴蒙", NOTE):
+    for fragment in ("黄仁勋", "杰米·戴蒙"):
         assert text.count(fragment) == 1
+    assert "报道日期" not in text and "发言日期未独立确认" not in text
     assert "上升风险。[2]" in text and "投资。。" not in text
     for n in (1, 2):
         links = doc.select(f'a[href="https://example.org/{n}"]')
         assert [a.get_text(strip=True) for a in links] == [f"[{n}]", f"[{n}] Paper {n}"]
 
 
-def test_keep_byline_for_unattributed_quotes_and_separate_reporting_dates():
+def test_keep_byline_for_unattributed_quotes_without_mixed_reporting_dates():
     doc = _voices("“还要等多久？”", "他与杰米·戴蒙讨论了利率。", "报道日期 06-19")
     text = doc.get_text()
     assert "“还要等多久？”[1]" in text
     assert text.count("黄仁勋") == 1 and text.count("杰米·戴蒙") == 2
-    assert NOTE in text and "报道日期 06-19" in text
+    assert "报道日期" not in text and "发言日期未独立确认" not in text
+
+
+def test_shared_and_separate_reporting_dates_leave_only_the_source_links():
+    for first in (NOTE, "报道日期 06-20"):
+        for second in (first, first.replace("06-20", "06-19")):
+            doc = _voices("订单没有取消。", "贷款额度不变。", second, first_note=first)
+            sources = doc.select("a.source-link")
+            assert sources[0].parent.get_text(" ", strip=True) == "[1] Paper 1 [2] Paper 2"
 
 
 def test_disjoint_events_keep_full_text_with_ordered_citations_at_paragraph_end():
