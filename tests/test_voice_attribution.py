@@ -69,3 +69,23 @@ def test_publication_preserves_original_evidence_and_history(tmp_path):
     history.capture(None, [result])
     assert history.rows[0]['text'] == translation
     assert history.filter_figure(result).items == []
+
+
+def test_reported_statement_dates_are_visible_next_to_sources_not_in_quote():
+    now = datetime(2026, 12, 24, 10, tzinfo=UTC)
+    title = '黄仁勋表示公司将扩大芯片产能。'
+    item = FigureMention(title, '', now, 'https://news.google.com/rss/articles/recent', 'Reuters')
+    bundle = FigureBundle('黄仁勋', 'query', 'Jensen Huang', [item])
+    client = SimpleNamespace(chat=lambda *a, **k: SimpleNamespace(text='1: 4'))
+    for date, expected in [('', '报道日期 12-24 · 发言日期未独立确认'),
+                           ('2026-12-22T03:00:00Z', '报道日期 12-22')]:
+        item.source_published_at = date
+        result = filter_one(bundle, client=client)
+        notes = assign_footnotes([result])
+        assert notes[0].date_note == expected and notes[0].source == 'Reuters'
+        rendered = render_email(signals=[], generated_at=now, figures=[bundle],
+                                figure_summaries=[result], figure_footnotes=notes)
+        soup = BeautifulSoup(rendered, 'html.parser')
+        assert expected in soup.get_text()
+        assert expected not in soup.select_one('blockquote').get_text()
+        assert ('发言日期未独立确认' in soup.get_text()) == (not date)

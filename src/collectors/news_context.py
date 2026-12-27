@@ -6,6 +6,7 @@ article identity and body provenance are retained separately for audit.
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -37,6 +38,9 @@ _HOSTS.update({'stocktwits.com', 'www.stocktwits.com', 'moneywise.com', 'www.mon
                'www.businessinsider.com', 'www.wsj.com'})
 _SOURCE_LABELS.update({'stocktwits', 'moneywise', 'moneywise.com', 'business insider',
                        'wsj', 'wall street journal'})
+# A host spelling such as Bloomberg.com was already eligible for a lookup.
+# It is not permission to publish an undated mirror as recent reporting.
+_LOOKUP_LABELS = _SOURCE_LABELS | {host.removeprefix('www.') for host in _HOSTS}
 _MAX_BYTES = 1_000_000
 
 
@@ -77,78 +81,181 @@ def _fetch(url):
             return bytes(data)
 
 
-def _body(html, title, source):
-    soup = BeautifulSoup(html, 'html.parser')
-    headline = re.sub(r'\s*[-–—|]\s*' + re.escape(source) + r'\s*$', '', title) if source else title
-    from src.processors.news_selection import editorial_headline_excerpt
-
-    headline = editorial_headline_excerpt(headline) or headline
-    headings = [canonical_fact(h.get_text(' ', strip=True)) for h in soup.select('h1')]
-    if not headings:
-        headings = [canonical_fact(h.get('content', '')) for h in soup.select('meta[property="og:title"]')]
-    if canonical_fact(headline) not in headings:
-        raise ValueError('article_title_mismatch')
-    article = soup.select_one('#article-view-content-div, [itemprop="articleBody"], .ArticleBody-articleBody, article, #article-body')
-    if article is None:
-        raise ValueError('article_body_missing')
-    for tag in article.select('script, style, nav, aside, figure, footer'):
-        tag.decompose()
-    paragraphs = []
-    size = 0
-    for p in article.select('p'):
-        text = p.get_text(' ', strip=True)
-        if size + len(text) > 12000:
-            break
-        if text:
-            paragraphs.append(text)
-            size += len(text)
-    if not paragraphs:
-        raise ValueError('article_body_empty')
-    return '\n'.join(paragraphs)
+_ARTICLE_TYPES = {
+    'Article', 'NewsArticle', 'AnalysisNewsArticle', 'OpinionNewsArticle', 'ReportageNewsArticle',
+    'BackgroundNewsArticle', 'ReviewNewsArticle', 'BlogPosting', 'TechArticle',
+}
+_MAX_BODY = 12_000
+_EXCLUDED = 'style, nav, aside, figure, footer, template, noscript'
 
 
-def _published_at(html, title, source):
-    """Only datePublished for this exact article, never dateModified/fetch time."""
-    soup = BeautifulSoup(html, 'html.parser')
-    headline = re.sub(r'\s*[-–—|]\s*' + re.escape(source) + r'\s*$', '', title) if source else title
-    from src.processors.news_selection import editorial_headline_excerpt
+@dataclass(frozen=True)
+class _PublisherArticle:
+    published_at: str = ''
+    date_conflict: bool = False
+    body: str = ''
+    body_error: str = ''
 
-    headline = editorial_headline_excerpt(headline) or headline
-    values = []
-    for script in soup.select('script[type="application/ld+json"]'):
+
+def _literals(value):
+    """JSON-LD scalar, value object, or list. Never borrow a nested object's fields."""
+    for part in value if isinstance(value, list) else [value]:
+        if isinstance(part, dict):
+            part = part.get('@value')
+        if isinstance(part, str) and part.strip():
+            yield part.strip()
+
+
+def _matching_articles(soup, headline, page_matches):
+    for script in soup.find_all('script', type=re.compile(r'^application/ld\+json\s*(?:;|$)', re.I)):
         try:
-            pending = [json.loads(script.string or script.get_text())]
-        except (ValueError, TypeError):
+            pending = [json.loads((script.string or script.get_text()).lstrip('\ufeff'))]
+        except (ValueError, RecursionError):
             continue
         while pending:
             node = pending.pop()
             if isinstance(node, list):
                 pending.extend(node)
             elif isinstance(node, dict):
-                if (canonical_fact(str(node.get('headline', ''))) == canonical_fact(headline)
-                        and node.get('datePublished')):
-                    try:
-                        value = datetime.fromisoformat(str(node['datePublished']).replace('Z', '+00:00'))
-                        if value.tzinfo is not None:
-                            values.append(value)
-                    except (ValueError, TypeError):
-                        pass
-                pending.extend(value for value in node.values() if isinstance(value, (dict, list)))
-    # Standard article metadata is usable only on the exact article. Modified
-    # dates, website-level timestamps and an unrelated page never refresh it.
-    headings = [canonical_fact(h.get_text(' ', strip=True)) for h in soup.select('h1')]
+                # Only traverse graph and primary-entity edges. Images, comments,
+                # related links and live updates can have their own datePublished.
+                pending.extend(node[k] for k in ('@graph', '@included', 'mainEntity') if k in node)
+                types = {re.sub('^https?://schema.org/', '', kind) for kind in _literals(node.get('@type'))}
+                typed = bool(types & _ARTICLE_TYPES)
+                if not typed and ('@type' in node or not page_matches):
+                    continue
+                titles = node.get('headline', node.get('name') if typed else None)
+                if {canonical_fact(text) for text in _literals(titles)} == {headline}:
+                    yield node
+
+
+def _publication_time(raw):
+    """Accept ISO publication instants only. Never infer an offset or local day."""
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip().upper()
+    if not re.fullmatch(r'\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?[0-5]\d)', raw):
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+        if abs(value.utcoffset().total_seconds()) <= 14 * 3600:
+            value.astimezone(UTC)  # Check for overflow before the date-window gate.
+            return value
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def _page_dates(soup):
+    for tag in soup.find_all(['meta', 'time']):
+        labels = {tag.get(k, '').casefold() for k in ('property', 'itemprop', 'name')}
+        if not labels & {'article:published_time', 'datepublished'}:
+            continue
+        if any('modified' in label or 'updated' in label for label in labels):
+            continue
+        if tag.find_parent(['video', 'audio', 'picture']):
+            continue
+        scope = tag.find_parent(attrs={'itemscope': True})
+        if scope and scope.get('itemtype', '').rsplit('/', 1)[-1] not in _ARTICLE_TYPES:
+            continue
+        yield tag.get('content') or tag.get('datetime')
+
+
+def _body_text(container):
+    paragraphs = []
+    size = 0
+    for block in container.select('p, blockquote'):
+        if block.name == 'blockquote' and block.find('p'):
+            continue
+        text = block.get_text(' ', strip=True)
+        if size + len(text) > _MAX_BODY:
+            break
+        if text:
+            paragraphs.append(text)
+            size += len(text) + 1
+    return '\n'.join(paragraphs)
+
+
+def _structured_body(nodes):
+    # No descriptions or teasers. Multiple versions cannot be stitched into a quote.
+    bodies = {body for node in nodes if '@type' in node for body in _literals(node.get('articleBody'))}
+    if len(bodies) != 1:
+        return ''
+    text = bodies.pop()
+    if re.search(r'<[a-zA-Z]', text):
+        fragment = BeautifulSoup(text, 'html.parser')
+        for tag in fragment.select(_EXCLUDED + ', script'):
+            tag.decompose()
+        text = _body_text(fragment) if fragment.select_one('p, blockquote') else fragment.get_text(' ', strip=True)
+    return text if len(text) <= _MAX_BODY else ''
+
+
+def _publisher_article(html, title, source):
+    """Bind the date and source text to the same article in a single page parse."""
+    from src.processors.news_selection import editorial_headline_excerpt
+
+    headline = re.sub(r'\s*[-–—|]\s*' + re.escape(source) + r'\s*$', '', title, flags=re.I) if source else title
+    headline = canonical_fact(editorial_headline_excerpt(headline) or headline)
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup.select(_EXCLUDED + ', article article'):
+        tag.decompose()
+    headings = {canonical_fact(h.get_text(' ', strip=True)) for h in soup.select('h1')}
     if not headings:
-        headings = [canonical_fact(h.get('content', '')) for h in soup.select('meta[property="og:title"]')]
-    if canonical_fact(headline) in headings:
-        for tag in soup.select('meta[property="article:published_time"], meta[itemprop="datePublished"], time[itemprop="datePublished"]'):
-            raw = tag.get('content') or tag.get('datetime')
-            try:
-                value = datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
-                if value.tzinfo is not None:
-                    values.append(value)
-            except (ValueError, TypeError):
-                pass
-    return min(values).isoformat() if values else ''
+        headings = {canonical_fact(h.get('content', '')) for h in soup.select('meta[property="og:title"]')}
+    if not headline or (headings and headings != {headline}):
+        return _PublisherArticle(body_error='article_title_mismatch')
+
+    nodes = list(_matching_articles(soup, headline, bool(headings)))
+    if not headings and not nodes:
+        return _PublisherArticle(body_error='article_title_mismatch')
+    raw_dates = [date for node in nodes for date in _literals(node.get('datePublished'))]
+    body = ''
+    container = None
+    if headings:
+        # A JSON-LD-only identity validates only its own fields, never adjacent HTML.
+        for tag in soup.select('script'):
+            tag.decompose()
+        articles = soup.select('article')
+        if len(articles) > 1:
+            for article in articles:
+                if not article.find('h1'):
+                    article.decompose()
+        raw_dates.extend(_page_dates(soup))
+        container = soup.select_one('#article-view-content-div, [itemprop="articleBody"]:not(meta), .ArticleBody-articleBody, #article-body')
+        if container is None:
+            container = soup.select_one('article')
+        if container is not None:
+            body = _body_text(container)
+            if not body and container.get('itemprop') == 'articleBody':
+                text = container.get_text(' ', strip=True)
+                body = text if len(text) <= _MAX_BODY else ''
+    if not body:
+        body = _structured_body(nodes)
+    # Aware datetimes compare by instant, including mixed UTC offsets.
+    dates = {at for raw in raw_dates if (at := _publication_time(raw)) is not None}
+    return _PublisherArticle(
+        published_at=next(iter(dates)).isoformat() if len(dates) == 1 else '',
+        date_conflict=len(dates) > 1,
+        body=body,
+        body_error='' if body else 'article_body_empty' if container else 'article_body_missing',
+    )
+
+
+def _body(html, title, source):
+    article = _publisher_article(html, title, source)
+    if article.body_error:
+        raise ValueError(article.body_error)
+    return article.body
+
+
+def _published_at(html, title, source):
+    """Only datePublished for this exact article, never dateModified/fetch time."""
+    return _publisher_article(html, title, source).published_at
+
+
+def _has_date_conflict(item):
+    return any('source_date_conflict' in str(getattr(item, field, ''))
+               for field in ('speaker_context_diagnostic', 'context_diagnostic'))
 
 
 def enrich_technical_context(items):
@@ -157,6 +264,8 @@ def enrich_technical_context(items):
     cache = {}
     attempts = 0
     for item in items:
+        if _has_date_conflict(item):
+            continue
         institutional = needs_institution_context(item.title)
         if not (needs_technical_context(item.title) or institutional):
             continue
@@ -173,10 +282,13 @@ def enrich_technical_context(items):
             def fetch_one(item=item, url=url):
                 try:
                     resolved = _resolve(url)
-                    html = _fetch(resolved)
-                    body = _body(html, item.title, item.source)
-                    return {'source_body': body, 'context_url': resolved,
-                            'source_published_at': _published_at(html, item.title, item.source),
+                    article = _publisher_article(_fetch(resolved), item.title, item.source)
+                    if article.date_conflict:
+                        return {'context_url': resolved, 'context_diagnostic': 'source_date_conflict'}
+                    if article.body_error:
+                        raise ValueError(article.body_error)
+                    return {'source_body': article.body, 'context_url': resolved,
+                            'source_published_at': article.published_at,
                             'context_fetched_at': datetime.now(UTC).isoformat(), 'context_diagnostic': 'fetched'}
                 except (ValueError, requests.RequestException) as exc:
                     logger.warning('news.context_unavailable reason=%s', type(exc).__name__)
@@ -185,7 +297,7 @@ def enrich_technical_context(items):
             cache[key] = budget.call(fetch_one, seconds=12, fallback=lambda: {'context_diagnostic': 'context_timeout'})
         for field, value in cache[key].items():
             setattr(item, field, value)
-        if getattr(item, 'source_body', ''):
+        if not _has_date_conflict(item) and getattr(item, 'source_body', ''):
             from src.processors.news_selection import plain_source
 
             excerpt = contextual_excerpt(item)
@@ -212,13 +324,27 @@ def requires_speaker_date(item):
         text = plain_source(str(text or ''))
         # A renamed source label cannot make a mirrored headline become an
         # independent summary. Strip recognized publisher credits too.
-        for label in sorted({source, *_SOURCE_LABELS} - {''}, key=len, reverse=True):
+        for label in sorted({source, *_LOOKUP_LABELS} - {''}, key=len, reverse=True):
             text = re.sub(r'(?:\s*[-–—|]\s*|\s+)' + re.escape(label) + r'\s*$', '', text, flags=re.I)
         return canonical_fact(text)
     title = clean(getattr(item, 'title', ''))
     summaries = [clean(getattr(item, key, '')) for key in ('snippet', 'summary')]
     summaries = [text for text in summaries if text]
     return bool(title and (not summaries or all(text == title for text in summaries)))
+
+
+def _speaker_lookup_supported(item):
+    """Do not spend a request on direct URLs that _resolve will always reject."""
+    try:
+        url = urlsplit(item.url)
+        if url.scheme != 'https' or url.username or url.password or url.port not in (None, 443):
+            return False
+        return url.hostname in _HOSTS or (
+            url.hostname == 'news.google.com' and url.path.startswith('/rss/articles/')
+            and item.source.casefold() in _LOOKUP_LABELS
+        )
+    except ValueError:
+        return False
 
 
 def enrich_speaker_context(bundles, *, max_requests=6):
@@ -230,7 +356,9 @@ def enrich_speaker_context(bundles, *, max_requests=6):
     """
     from src.processors.news_selection import plain_source
     from src.processors.speaker_attribution import (
+        _SPEECH,
         _named_speech,
+        _names,
         context_excerpt,
         needs_speaker_context,
     )
@@ -243,27 +371,46 @@ def enrich_speaker_context(bundles, *, max_requests=6):
             required = requires_speaker_date(item)
             if required:
                 item.speaker_date_required = True
-            needs_identity = (needs_speaker_context(item, bundle.person, bundle.person_en)
-                              and not _named_speech(plain_source(item.title), bundle.person, bundle.person_en))
+            if _has_date_conflict(item):
+                item.speaker_context_diagnostic = 'source_date_conflict'
+                continue
+            title = plain_source(item.title)
+            named = _named_speech(title, bundle.person, bundle.person_en)
+            needs_identity = not named and needs_speaker_context(item, bundle.person, bundle.person_en)
             if needs_identity or required:
-                named = _named_speech(plain_source(item.title), bundle.person, bundle.person_en)
-                supported = urlsplit(item.url).hostname in _HOSTS or item.source.casefold() in _SOURCE_LABELS
-                candidates.append((not needs_identity, not named, not supported, bundle, item))
-    candidates.sort(key=lambda row: row[:3])
+                # "If … Warren Buffett said …" has a full name, but attribution
+                # was rejected. A surname match must not put this ahead of actual
+                # missing identities. It still gets a body check if budget allows.
+                disputed = needs_identity and re.search(
+                    _names(bundle.person, bundle.person_en) + r'\s+' + _SPEECH, title, re.I
+                )
+                if not _speaker_lookup_supported(item):
+                    tier = 3  # Local evidence only. Do not defer another speaker's first turn.
+                elif needs_identity and not disputed:
+                    tier = 0
+                else:
+                    tier = 1 if named else 2
+                # Within a person's tier, a domain-only credit depends on the
+                # original date. Named reports with an approved label can wait.
+                needs_original = required and item.source.casefold() not in _SOURCE_LABELS
+                candidates.append((tier, not needs_original, not needs_identity, bundle, item))
+    candidates.sort(key=lambda row: row[:2])
     # Round-robin within priority tiers; one person's many mirrors must not
     # consume all date/identity recovery opportunities for the whole section.
     ordered = []
-    for tier in sorted({row[:3] for row in candidates}):
+    for tier in sorted({row[0] for row in candidates}):
         grouped = {}
         for row in candidates:
-            if row[:3] == tier:
+            if row[0] == tier:
                 grouped.setdefault(row[3].person, []).append(row)
         while any(grouped.values()):
             for rows in grouped.values():
                 if rows:
                     ordered.append(rows.pop(0))
     candidates = ordered
-    for date_only, _, _, bundle, item in candidates:
+    for tier, _, date_only, bundle, item in candidates:
+        if _has_date_conflict(item):
+            continue
         required = requires_speaker_date(item)
         excerpt = context_excerpt(item, bundle.person, bundle.person_en) if not date_only else ''
         has_date = bool(getattr(item, 'source_published_at', ''))
@@ -273,9 +420,7 @@ def enrich_speaker_context(bundles, *, max_requests=6):
             continue
         if date_only and has_date:
             continue
-        if (urlsplit(item.url).hostname not in _HOSTS
-                and item.source.casefold() not in _SOURCE_LABELS
-                and item.source.casefold() not in {host.removeprefix('www.') for host in _HOSTS}):
+        if tier == 3:
             item.speaker_context_diagnostic = ('source_date_unverified:unsupported_publisher' if required
                                                else 'unsupported_publisher')
             continue
@@ -289,15 +434,17 @@ def enrich_speaker_context(bundles, *, max_requests=6):
             def fetch_one(item=item):
                 try:
                     resolved = _resolve(item.url)
-                    html = _fetch(resolved)
+                    article = _publisher_article(_fetch(resolved), item.title, item.source)
+                    if article.date_conflict:
+                        return {'context_url': resolved, 'speaker_context_diagnostic': 'source_date_conflict'}
+                    if article.body_error == 'article_title_mismatch':
+                        raise ValueError(article.body_error)
                     result = {'context_url': resolved,
-                              'source_published_at': _published_at(html, item.title, item.source),
+                              'source_published_at': article.published_at,
                               'context_fetched_at': datetime.now(UTC).isoformat()}
-                    try:
-                        result['source_body'] = _body(html, item.title, item.source)
-                    except ValueError as exc:
-                        if str(exc) not in {'article_body_missing', 'article_body_empty'}:
-                            raise
+                    if article.body:
+                        result['source_body'] = article.body
+                    else:
                         # A verified exact-headline JSON-LD date can establish
                         # freshness even when this publisher's body layout is
                         # unsupported. It never supplies a missing identity.
@@ -311,6 +458,8 @@ def enrich_speaker_context(bundles, *, max_requests=6):
         for field, value in cache[key].items():
             if value or field != 'source_published_at':
                 setattr(item, field, value)
+        if _has_date_conflict(item):
+            continue
         if required and not getattr(item, 'source_published_at', ''):
             reason = getattr(item, 'speaker_context_diagnostic', 'date_not_in_source')
             item.speaker_context_diagnostic = 'source_date_unverified:' + reason

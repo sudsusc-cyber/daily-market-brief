@@ -1,0 +1,155 @@
+"""Format a verified statement with the speaker credited only in the byline.
+
+Keep the translation intact for verification. Parse the reporting clause at
+sentence boundaries, never replace a name everywhere it occurs.
+"""
+
+from __future__ import annotations
+
+import re
+
+from src.processors.speaker_attribution import _aliases
+
+# Additional attested spellings in translated bylines only. Never use these
+# display forms to establish a speaker's identity in the original article.
+_DISPLAY = {
+    "Dario Amodei": ("达里奥·阿莫代伊", "达里奥·阿莫迪"),
+    "Satya Nadella": ("萨蒂亚·纳德拉",),
+    "Sam Altman": ("萨姆·奥尔特曼", "萨姆·奥特曼"),
+}
+
+_ROLE = (r"(?:首席(?:执行|财务|技术|运营|投资|经济)官|首席经济学家|执行董事|董事长|"
+         r"联合创始人|创始人|联席总裁|总裁|董事总经理|负责人|主席|行长|发言人|CEO|CFO|COO|CTO)")
+_AFFILIATION = r"(?:[^，。；：！？,“”]{0,42}?(?:" + _ROLE + r"|的|[’']s)\s*)?"
+_BRIDGE = (r"(?:\s*[（(][^()（）]{1,38}[)）])?\s*"
+           r"(?:(?:日前|当日|当天|此前|近期|近日|今天|昨天|今日|昨日|曾经|曾|周[一二三四五六日]|公开|明确|还|也|再次|进一步)\s*)*"
+           r"(?:(?:在|接受)[^，。；：！？]{0,30}?(?:时|采访中|声明中|信中|会上|期间|周[一二三四五六日])[，,]?\s*)?"
+           r"(?:(?:对|向)[^，。；：！？]{1,24}?)?")
+# Longer expressions come before their prefixes. In particular 称赞 and 说服
+# are real predicates and must never be cut in half.
+_SAY = (r"(?:告诉(?:记者|媒体|国会|议员|股东|投资者|分析师|员工|董事会|客户|监管机构)|"
+        r"告诉[^，,。；！？：:]{1,32}(?=[，,：:])|"
+        r"(?:给出回应|发出警告|提出警告|表示担忧称|谈及此事时表示|警告|提醒|回应|坦言|强调|分析|解释|指出|提到|承认|补充|宣布|重申|表示|认为|"
+        r"直言不讳地说|直言|声称|宣称|谈及|谈到|提及|披露|透露|表态|总结|撰文指出|判断|评论)(?:说|称|道)?|"
+        r"写道|说道|说到|称(?!赞|为|作|号|之)|说(?!服|明|法)|"
+        r"(?<![A-Za-z])(?:said|says?|warned|warns?|believes?|wrote|noted)\b)")
+_ACTION = r"(?:呼吁|建议|预计|预期|预测|否认|承诺|主张|提议|敦促|支持|反对|决定|计划|拒绝|要求)"
+_VERB = "(?:" + _SAY + "|" + _ACTION + ")"
+_CONTEXT = (r"(?:(?:在[^，。！？；]{0,36}?(?:采访中|会上|演讲中|声明中|信中|采访时|时)|"
+            r"据[^，。！？；]{0,36}?(?:报道|消息))[，,]\s*)?")
+_ANAPHOR = r"(?:我(?!们|" + _ACTION + r")|他|她|其(?=表示|称|指出|说)|本人|这位" + _ROLE + r"|该" + _ROLE + ")"
+_LEAD = r"(?:^|(?<=[。！？；]))\s*"
+_SEPARATOR = r"\s*[，,：:]?\s*"
+_END = r"[。！？.!?]?"
+_PUBLISHER_QUOTE = re.compile(r'^“([^“”]+)”([。！？]?)$')
+
+
+def _speaker(person: str, person_en: str, binding: dict) -> str:
+    names = set(_aliases(person, person_en))
+    if binding.get("kind") == "resolved_surname" and binding.get("full_name") in names:
+        names.add(binding["full_name"].rsplit(" ", 1)[-1])
+    for full in names.intersection(_DISPLAY):
+        names.update(_DISPLAY[full])
+    names = sorted(filter(None, names), key=len, reverse=True)
+    return r"(?:" + "|".join(map(re.escape, names)) + r")(?![A-Za-z])"
+
+
+def _content(act: str, body: str, source: str) -> str:
+    # Keep the distinction between forecast, denial, commitment and fact.
+    if act in ("呼吁", "敦促"):
+        if not body.startswith(("应", "必须", "需要", "要", "尽快", "请")):
+            body = "应" + body
+    elif re.fullmatch(_ACTION, act):
+        body = act + body
+
+    if re.search(r"\b(?:said|says?|noted|explained|wrote)\s+(?:that\s+)?(?:she|he)\b", source, re.I):
+        body = re.sub(r"^(?:自己|他|她)(?=已|并未|从未|尚未|没有|否认|将|计划|打算|仍|正|曾|[“\"])", "我", body)
+    body = re.sub(r"^自己(?=[“\"])", "", body)
+    # A clause such as 'he added' carries no new content. Leave the actual
+    # commitment, forecast or request outside the original, partial quotation.
+    body = re.sub(r"([，。；])(?:他|她)?(?:并|又|还)?(?:补充道|补充说|强调称|表示(?!了)|指出|称(?!赞|为|作|号|之))[，：]?(?=[^。！？])", r"\1", body)
+    body = re.sub(r"([，。；])(?:他|她)?(?:并|又|还)?(?:呼吁|敦促)[，：]?(?!应|需|必须)", r"\1应", body)
+    body = re.sub(r"([，。；])(?:他|她)(?=承诺|决定|计划|否认)", r"\1", body)
+    return body.strip()
+
+
+def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | None = None) -> str:
+    """Remove the signed speaker's frame. Never infer a different person's identity."""
+    if not text or not person:
+        return text
+    binding = binding or {}
+    if binding and binding.get("person") != person:
+        return text
+    source = binding.get("excerpt") or ""
+    name = _speaker(person, person_en or binding.get("person_en", ""), binding)
+    speaker = _AFFILIATION + name
+    if source and not re.search(name, source, re.I):
+        return text
+    # Names are stripped only as the speaker, never as the object of a claim.
+    credit = r"(?:" + speaker + "|" + _ANAPHOR + r")" + _BRIDGE
+    front = _CONTEXT + credit
+    # Also accept a role-only restatement in the translation. This is not
+    # used as evidence of identity, which is checked on the source separately.
+    title = _CONTEXT + r"(?:该公司|该行|这家公司的?)?" + _ROLE + _BRIDGE
+    front = "(?:" + front + "|" + title + ")"
+    who = r"(?:" + speaker + r"|[我他她其]|本人)"
+    view = re.compile(_LEAD + _CONTEXT + r"(?:(?:在" + who + r"(?:看来|眼中)|据" + who
+                      + r"(?:介绍|透露|所述)|依" + who + r"之见)[，,：:]\s*|"
+                      + who + r"的(?:观点|看法|判断)是" + _SEPARATOR + ")", re.I)
+    frame = re.compile(_LEAD + front + "(?P<act>" + _VERB + ")(?P<sep>" + _SEPARATOR + ")"
+                       + r"(?P<body>[^。！？；]+)", re.I)
+    text = re.sub(r"[，,]\s*" + speaker + _BRIDGE + _SAY + r"(?=[。！？.]?$)", "", text, flags=re.I)
+    text = view.sub("", text)
+    text = re.sub(_LEAD + _CONTEXT + speaker + r"\s*[：:]\s*(?=\S)", "", text, flags=re.I)
+    # Older display records occasionally start with the reporting verb alone.
+    text = re.sub(_LEAD + r"(?:向[^，。；：！？]{1,16})?" + _SAY + r"[，,：:]\s*", "", text, flags=re.I)
+    # A short opening quotation and a call for action are separate statements.
+    call = re.fullmatch(r"(?P<quote>“[^“”]+”)[:：]\s*" + speaker + r"(?:呼吁|敦促)(?P<ask>[^。！？]+)" + _END, text, re.I)
+    if call:
+        return call["quote"] + "。" + _content("呼吁", call["ask"], source) + "。"
+
+    def strip(match):
+        body = match["body"].strip()
+        if not body or (not match["sep"].strip() and body.startswith(("了", "着", "的", "过", "，", "：", "；"))):
+            return match[0]
+        return _content(match["act"], body, source)
+
+    # Permit two consecutive layers such as “he added that, in his view”.
+    for _ in range(2):
+        before = text
+        text = view.sub("", frame.sub(strip, text))
+        if text == before:
+            break
+    text = re.sub(_LEAD + r"(?:(?:他|她|本人)(?=承诺|计划|决定|否认))", "", text)
+    # Clauses joined by a conjunction may put the speaker in the middle.
+    text = re.sub(r"([，,](?:但|而|不过|同时|随后|对此|并)?\s*)" + credit + _SAY + _SEPARATOR, r"\1", text, flags=re.I)
+    # A short fragment may be in quotation marks. Do not enclose the entire
+    # translated paraphrase in quotation marks unless the source was quoted.
+    quote = _PUBLISHER_QUOTE.fullmatch(text)
+    if quote and source and not re.search(r'[“‘"]|(?<!\w)\x27', source):
+        text = quote[1] + quote[2]
+    return text.strip()
+
+
+def unresolved_credit(body: str, person: str, *, person_en: str = "") -> bool:
+    """Never publish an unresolved third-party attribution under this byline."""
+    if not body.strip():
+        return True
+    name = _speaker(person, person_en, {})
+    # Unknown third parties cannot simply lose their names and become the
+    # signed speaker. Reject the item when it still opens as a report.
+    other = r"(?:[一-鿿·]{2,6}|[A-Z][a-z]+(?: [A-Z][a-z]+){1,2})"
+    suspect = (r"(?:^|[。！？；])\s*(?:" + _CONTEXT + r"(?:" + _AFFILIATION
+               + r"(?:" + name + r"|" + other + r")|" + _ANAPHOR + r")" + _BRIDGE + r")?"
+               + r"(?:表示|告诉|警告|指出|写道|强调|透露|认为|声称|称[，：]|说[，：])(?!了|的|过|服|明|赞)")
+    # Do not take a different institution's unnamed executive or another
+    # speaker's embedded opinion as the byline's own words.
+    indirect = (_LEAD + _CONTEXT + r"(?:(?:在|据|依)" + other + r"(?:看来|眼中|介绍|透露|所述|之见)[，,：:]|"
+                + r"(?:[^，。！？；]{1,30}" + _ROLE + "|" + other + ")" + _BRIDGE + _SAY + r"[，,：:])")
+    body = re.sub(_LEAD + r"(?:我)?否认(?:自己)?(?:曾经?)?(?:表示|说|写道|提到)", "否认", body)
+    if re.search(indirect, body):
+        return True
+    return bool(re.search(suspect, body) or re.search(
+        r"(?:^|[。！？；])(?:据|在)?" + _AFFILIATION + name
+        + r"[^，。！？；]{0,30}?(?:表示|指出|看来|提到|说[：，]|称[：，]|称$|[，,：:])", body, re.I
+    ))

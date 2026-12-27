@@ -112,21 +112,22 @@ def test_summarizer_receives_history_and_filters_output(tmp_path):
 def test_figure_generation_receives_history_without_extra_call(tmp_path):
     from src.processors import figure_filter
     history = EditorialHistory(tmp_path / "h.json", date(2026, 9, 4))
-    history.remember("figures", "纳德拉", TEXT)
+    claim = TEXT.replace("微软表示", "纳德拉表示微软")
+    history.remember("figures", "纳德拉", claim)
     calls = []
 
     def chat(*args, **kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(text=f"▦ 1: yes | score=5 | {TEXT}", error=None)
+        return SimpleNamespace(text=f"▦ 1: yes | score=5 | {claim}", error=None)
 
     bundle = SimpleNamespace(person="纳德拉", person_en="Satya Nadella", error=None, items=[
-        SimpleNamespace(title="Nadella said AI investment will continue", snippet=TEXT,
+        SimpleNamespace(title=claim, snippet=claim,
                         source="Reuters", url="https://m.com", published_at=None),
     ])
     result = figure_filter.filter_all([bundle], client=SimpleNamespace(chat=chat), history=history)
     assert not result[0].items
     assert len(calls) == 1
-    assert TEXT in calls[0]["task_extra"]
+    assert claim in calls[0]["task_extra"]
 
 
 def test_main_commits_editorial_history_after_smtp_acceptance():

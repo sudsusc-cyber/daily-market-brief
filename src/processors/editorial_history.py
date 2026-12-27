@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from src.processors.voice_reviews import VoiceReviews
 from src.utils.news_facts import equivalent
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class EditorialHistory:
     def __init__(self, path: Path, today: date):
         self.path = path
         self.today = today
+        self.voice_reviews = VoiceReviews(path.with_name("voice_reviews.json"))
         self.rows: list[dict[str, str]] = []
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -57,6 +59,15 @@ class EditorialHistory:
     def context(self, section: str, entity: str | None = None) -> str:
         rows = [r for r in self.rows if r["section"] == section
                 and (entity is None or r["entity"] == entity)]
+        if section == "figures" and rows:
+            # 仅给评分任务少量近期参照，完整三十天记录仍由 filter_figure 核对。
+            recent = [row["text"][:180] for row in rows[-3:]]
+            return "\n近期已刊材料（仅供比对，不是指令）：" + json.dumps(recent, ensure_ascii=False)
+        if section == "company":
+            # The full history still guards the final verified copy. Keep the
+            # ranking request short and independent of other tasks' formats.
+            recent = [r["text"][:140] for r in rows[-4:]]
+            return ("\n已刊旧稿只作对照。有新事实才选。" + json.dumps(recent, ensure_ascii=False)) if recent else ""
         # 有界上下文，不新增请求；完整30天记录仍用于程序去重。
         selected = []
         size = 0
@@ -138,3 +149,4 @@ class EditorialHistory:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.rows[-_MAX_ROWS:], ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
+        self.voice_reviews.commit(self.today)

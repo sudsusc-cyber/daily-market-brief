@@ -53,6 +53,7 @@ from src.processors import (
     sentiment_judge,
     translator,
 )
+from src.processors.edition_review import EditionReview
 from src.processors.editorial_history import EditorialHistory
 from src.processors.llm_client import LLMClient
 from src.processors.news_selection import (
@@ -195,15 +196,16 @@ def _translate_all_bundles(
     macro_bundles: list,
     client: LLMClient,
     frontier_bundles: list | None = None,
+    history: EditorialHistory | None = None,
 ) -> None:
     """按实际选稿窗口翻译，原始标题/摘要保持不变。"""
     from src.collectors.news_context import enrich_speaker_context, enrich_technical_context
     enrich_technical_context([item for bundle in [*cn_bundles, *fig_bundles, *macro_bundles, *(frontier_bundles or [])]
                               for item in bundle.items])
     from src.collectors.figures import FigureBundle
-    from src.processors.figure_filter import candidate_window
+    from src.processors.figure_filter import candidate_window, translation_window
     enrich_speaker_context([FigureBundle(b.person, b.query, b.person_en,
-                            candidate_window(b, limit=10), b.error) for b in fig_bundles], max_requests=6)
+                            candidate_window(b, limit=10, history=history), b.error) for b in fig_bundles], max_requests=6)
     titles_to_translate: list[object] = []
     for b in cn_bundles:
         # Bind the holding before excerpt selection/translation, not only when
@@ -212,7 +214,7 @@ def _translate_all_bundles(
             item.holding_ticker = b.holding.ticker
         titles_to_translate.extend([item for item in b.items if company_candidate(item, b.holding.ticker)][:5])
     for f in fig_bundles:
-        titles_to_translate.extend(candidate_window(f))
+        titles_to_translate.extend(translation_window(f, history=history))
     for m in macro_bundles:
         titles_to_translate.extend([item for item in m.items if macro_candidate(item)][:8])
     for bundle in frontier_bundles or []:
@@ -465,27 +467,29 @@ def main() -> int:
         "frontier": candidate_sources(frontier_labs_bundles, lambda b: b.lab, frontier_labs._content_hash),
     }
 
+    editorial_history = EditorialHistory(_STATE_DIR / "published_editorial.json", now_bj.date())
     logger.info("translate.titles")
     _translate_all_bundles(
         cn_bundles=cn_bundles,
         fig_bundles=fig_bundles,
         macro_bundles=macro_bundles,
         frontier_bundles=frontier_labs_bundles,
+        history=editorial_history,
         client=llm,
     )
 
+    edition_review = EditionReview()
     logger.info("processors.news_summarizer")
-    editorial_history = EditorialHistory(_STATE_DIR / "published_editorial.json", now_bj.date())
     company_news_silence_note = None
     company_news_fallback_note = None
     company_source_failures = sum(1 for bundle in cn_bundles if bundle.error)
     if any(bundle.items for bundle in cn_bundles):
         company_news_summary = news_summarizer.summarize(cn_bundles, client=llm, history=editorial_history)
+        if not edition_review.accept("company", company_news_summary):
+            company_news_summary = None
         if company_news_summary is not None and getattr(company_news_summary, "is_silence", False):
             company_news_summary = None
-            company_news_silence_note = (
-                news_summarizer.generate_silence_note(client=llm) or "商海无波，舟自徐行。"
-            )
+            company_news_silence_note = "本期没有符合刊发条件的持仓动态。"
         elif company_news_summary is None:
             company_news_fallback_note = _COMPANY_PROCESSING_FALLBACK_NOTE
             _record_quality_alert("个股动态加工失败：已使用受控占位语，未展示原始新闻列表。")
@@ -495,9 +499,7 @@ def main() -> int:
         _record_quality_alert("个股动态数据源不可用：已使用受控占位语。")
     else:
         company_news_summary = None
-        company_news_silence_note = (
-            news_summarizer.generate_silence_note(client=llm) or "商海无波，舟自徐行。"
-        )
+        company_news_silence_note = "本期没有符合刊发条件的持仓动态。"
     if company_source_failures and any(bundle.items for bundle in cn_bundles):
         _record_quality_alert(
             f"个股动态部分数据源不可用：{company_source_failures} 个持仓仅展示其余有效内容。"
@@ -509,7 +511,12 @@ def main() -> int:
     macro_source_failures = sum(1 for bundle in macro_bundles if bundle.error)
     if any(bundle.items for bundle in macro_bundles):
         macro_news_summary = macro_filter.summarize(macro_bundles, client=llm)
-        if macro_news_summary is None:
+        if not edition_review.accept("macro", macro_news_summary):
+            macro_news_summary = None
+        if getattr(macro_news_summary, "is_silence", False):
+            macro_news_summary = None
+            macro_news_silence_note = "本期没有符合刊发条件的宏观消息。"
+        elif macro_news_summary is None:
             macro_news_fallback_note = _MACRO_PROCESSING_FALLBACK_NOTE
             _record_quality_alert("宏观视野加工失败：已使用受控占位语，未展示原始 RSS 列表。")
     elif any(bundle.error for bundle in macro_bundles):
@@ -518,16 +525,24 @@ def main() -> int:
         _record_quality_alert("宏观视野数据源不可用：已使用受控占位语。")
     else:
         macro_news_summary = None
-        macro_news_silence_note = (
-            macro_filter.generate_silence_note(client=llm) or "四海无波，日升月落而已。"
-        )
+        macro_news_silence_note = "本期没有符合刊发条件的宏观消息。"
     if macro_source_failures and any(bundle.items for bundle in macro_bundles):
         _record_quality_alert(
             f"宏观视野部分数据源不可用：{macro_source_failures} 个来源未参与摘要。"
         )
 
     logger.info("processors.figure_filter")
+    for section in (company_news_summary, macro_news_summary):
+        if section and not getattr(section, "is_silence", False):
+            editorial_history.voice_reviews.cover_reports(getattr(section, "evidence", ()), now_bj.date())
     figure_results = figure_filter.filter_all(fig_bundles, client=llm, history=editorial_history)
+    for group in figure_results:
+        approved = [kp for kp in group.items if edition_review.accept("figures", kp)]
+        if len(approved) != len(group.items):
+            group.content_rejections.append("edition_review_failed")
+            group.items = approved
+            if not approved:
+                group.error = "人物发言未通过成稿复核"
     figure_failures = [summary for summary in figure_results if summary.error]
     figure_summaries = [summary for summary in figure_results if summary.items]
     # M5.10 质量门槛:无 items 的人物(规则层全砍 / LLM 全 no)整个不渲染
@@ -537,7 +552,7 @@ def main() -> int:
             len(figure_results) - len(figure_summaries),
             len(figure_failures),
         )
-    # 全员沉默时:LLM 写一句古典韵味的占位语
+    # 没有合格材料不能推断所有人都未发言。处理失败单列。
     figure_silence_note = None
     figure_fallback_note = None
     figure_footnotes = []
@@ -553,7 +568,7 @@ def main() -> int:
                 f"关键发言存在来源、筛选或核验缺口：{len(figure_failures)} 位人物，已显示对应提示。"
             )
         else:
-            figure_silence_note = figure_filter.generate_silence_note(llm) or "群贤皆默，市自为声。"
+            figure_silence_note = "本期没有可核实且值得刊载的新发言。"
     else:
         if figure_failures:
             _record_quality_alert(
@@ -575,9 +590,19 @@ def main() -> int:
         frontier_labs_bundles,
         client=llm,
     )
-    macro_news_summary, frontier_report.items, frontier_merged_urls = macro_filter.merge_frontier_duplicates(
-        macro_news_summary, frontier_report.items,
+    approved_labs = [kp for kp in frontier_report.items if edition_review.accept("frontier", kp)]
+    if len(approved_labs) != len(frontier_report.items):
+        frontier_report.content_rejections.append("edition_review_failed")
+    merged, remaining, frontier_merged_urls = macro_filter.merge_frontier_duplicates(
+        macro_news_summary, approved_labs,
     )
+    if frontier_merged_urls and not edition_review.accept("macro", merged):
+        # Unwind only the merge. The two original sections already passed.
+        remaining, frontier_merged_urls = approved_labs, set()
+        _record_quality_alert("合并稿件未通过复核，已保留两个栏目的原稿。")
+    else:
+        macro_news_summary = merged
+    frontier_report.items = remaining
     frontier_labs_items = frontier_report.items
     frontier_labs_fallback_note = frontier_report.fallback_note
     if frontier_report.failures:
@@ -731,7 +756,7 @@ def main() -> int:
         qqqm_diagnostics = {}
     report = content_report(
         signals=signals, valuations=valuation_displays, sentiment=sentiment_bundle,
-        diagnostics={"QQQM": qqqm_diagnostics, "news_context": [
+        diagnostics={"editorial_review": edition_review.audit(), "QQQM": qqqm_diagnostics, "news_context": [
             {"title": item.title, "status": item.context_diagnostic,
              "context_url": getattr(item, "context_url", ""),
              "fetched_at": getattr(item, "context_fetched_at", "")}

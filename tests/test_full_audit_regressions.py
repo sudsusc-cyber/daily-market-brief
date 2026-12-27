@@ -222,7 +222,7 @@ def test_only_published_sources_consume_candidate_hashes_even_after_translation(
 
 
 def test_recovered_official_figure_is_processed_despite_prior_source_error():
-    item = figures.FigureMention('Buffett said "patience"', "", NOW, "https://example.com/official", "Official")
+    item = figures.FigureMention('Warren Buffett said "patience"', "", NOW, "https://example.com/official", "Official")
     bundle = figures.FigureBundle("巴菲特", "Buffett", items=[item], error="primary failed before recovery")
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="▦ 1: no | 普通常识", error=None)

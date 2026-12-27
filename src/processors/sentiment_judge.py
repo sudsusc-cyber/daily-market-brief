@@ -2,14 +2,14 @@
 情绪综合判断(模块 5 加工)。
 
 verdict(温度档位)由**确定性加权打分**得出,同样输入永远同样档位:
-  - 5 指标各打 0-100 分(0=极度恐慌,100=极度贪婪)
+  - 4 指标各打 0-100 分(0=极度恐慌,100=极度贪婪)
   - 核心-辅助加权(CNN + VIX 决定主方向,其余指标只小幅校正)
   - 失败指标从权重中剔除并重新归一化;无核心指标时不生成结论
   - 阈值切档:<25 极度恐慌 / 25-40 偏冷 / 40-60 中性 / 60-75 偏热 / >75 极度贪婪
 
-argument(一句总结)仍由 LLM 撰写,prompt 强制 verdict 已固定,LLM 只能解释"为什么是这个档位"。
+同日两项主指标直接解释各自的映射方向。其余情形下，模型仅解释已经固定的结论。
 
-输入:SentimentBundle(5 个指标的 当前 / 上期 / rating / unit)
+输入:SentimentBundle(4 个指标的 当前 / 上期 / rating / unit)
 输出:dict { verdict, argument, score, breakdown } 或 None
 """
 
@@ -227,24 +227,10 @@ def one_sentence_summary(value: object) -> str:
             return text[:match.end()].strip()
     return text
 
-_TASK_INSTRUCTION = """\
-任务:依据当前水平映射分及权重解释综合档位，变化只描述走势、不能解释总分。基于下列 4 个情绪指标的"当前值 / 上期值 / 变化",**给定固定档位**写 argument(一句中文总结)。
-
-档位由确定性加权算法已经决定,你**不得**改变它。你的工作是:
-- 只写一句完整中文总结,建议 35-60 个汉字,句末使用句号;不得拆成第二句
-- 在这一句话中解释为什么算法会落到这个档位,引用关键指标的具体数字与方向
-- 最多引用两个指标，优先选 CNN 与 VIX；高收益债利差、DXY 只能作为辅助印证，不要逐项复述。用 CNN 简称避免篇幅膨胀
-- 没有真实历史分位/区间数据时,不得写"历史极值""历史高位""极端估值""接近泡沫"等绝对化表述
-- 只解释指标与固定档位，不推导 DCA 触发概率、加仓减仓或现金比例；每个数字所在分句须写明指标名和当前/上期/变化角色，不复述总分
-- 不要写"今日"等时间副词,直接陈述
-- 不要 AI 腔,不要"让我们"；不向读者解释指标变化是否参与评分等实现细节
-- 若某指标标注"(数据源故障,沿用 X 的值)",**不得**把它作为论据主角,只能作为"参考"轻轻带过或干脆不引用;不得写"今日 VIX 上升 / 下降"这类暗示是当天数据的措辞
-
-输出**严格 JSON**(无 markdown 代码块):
-{
-  "argument": "<一句中文总结>"
-}
-"""
+_TASK_INSTRUCTION = """只写一句完整中文总结，解释给定的市场情绪档位，不得拆成第二句。
+选一到两个主要指标。写清名称、当前值和对应的情绪方向。CNN、VIX 为主，信用利差、DXY 只能作为辅助印证。
+不拿变化幅度解释档位，不用过期读数，不复述总分，不得写"历史极值"等无依据的比较，不作预测或交易建议。
+只返回 JSON 对象 {"argument":"一句话。"}。"""
 
 
 def _format_input(b: SentimentBundle, fixed_verdict: str, score: float) -> str:
@@ -323,7 +309,7 @@ def _deterministic_argument(bundle: SentimentBundle, verdict: str) -> str:
         direction = '偏冷' if value < 40 else '偏热' if value >= 60 else '中性'
         number = f"{metric.current:.2f}".rstrip('0').rstrip('.')
         parts.append(f"{label} {number}{metric.unit}{stamp}当前水平对应{direction}信号")
-    return '，'.join(parts) + f"；综合来看，市场情绪处于{verdict}区间。"
+    return '，'.join(parts) + f"，综合来看，市场情绪处于{verdict}区间。"
 
 
 def _argument_errors(text: str, bundle: SentimentBundle, verdict: str) -> list[str]:
@@ -432,13 +418,33 @@ def _argument_supported(text: str, bundle: SentimentBundle, verdict: str) -> boo
     return not _argument_errors(text, bundle, verdict)
 
 
+def _primary_readings(bundle: SentimentBundle, scored: dict) -> str:
+    """Compare contemporaneous published readings using the same mapping as the gauge."""
+    levels = {name: value for name, value, _ in scored["breakdown"]}
+    names = ("CNN Fear & Greed", "VIX")
+    metrics = [m for m in bundle.metrics if m.name in names and not m.error]
+    if len(metrics) != 2 or not all(name in levels for name in names):
+        return ""
+    if any(m.stale_from or not m.observed_at or m.unit for m in metrics):
+        return ""
+    if metrics[0].observed_at != metrics[1].observed_at:
+        return ""
+    readings = {m.name: f"{m.current:.2f}" for m in metrics}
+    labels = ["偏谨慎" if levels[n] < 40 else "偏乐观" if levels[n] >= 60 else "中性" for n in names]
+    first = f"CNN 恐惧与贪婪指数（{readings[names[0]]}）"
+    second = f"VIX（{readings[names[1]]}）"
+    if labels[0] == labels[1]:
+        return f"{first}和{second}均显示市场情绪{labels[0]}。"
+    return f"{first}处于{labels[0]}区间，{second}显示市场情绪{labels[1]}。"
+
+
 def judge(
     bundle: SentimentBundle, *, client: LLMClient
 ) -> dict | None:
     """
     返回 {verdict, argument, score, breakdown}:
     - verdict 由确定性加权打分决定(同输入永远同档位)
-    - argument 由 LLM 写,被告知 verdict 已固定只解释为什么
+    - 两项主指标均有观测日期且未沿用缓存时，直接比较各自的映射方向。其余走受控解释。
     - LLM 失败时仍返回算法结果,argument 退回模板默认。
     """
     scored = score_sentiment(bundle)
@@ -446,6 +452,12 @@ def judge(
         return None
     verdict_label = scored["verdict"]
     score = scored["score"]
+    description = _primary_readings(bundle, scored)
+    if description:
+        return {
+            **scored, "verdict": f"今日情绪 · {verdict_label}", "argument": description,
+            "argument_fallback": False, "argument_error": None, "argument_rejections": [],
+        }
     payload = _format_input(bundle, verdict_label, score)
     argument = ""
     last_error: str | None = None
@@ -458,7 +470,7 @@ def judge(
             task_instruction += "\n上次校验失败：" + ", ".join(rejections[-1]["reasons"]) + "。每个分句只说明一个指标，引用输入中的数值及涨跌方向，不添加其他档位或历史判断。"
         resp = client.chat(
             payload,
-            task_extra=task_instruction,
+            task_extra=task_instruction, task_only=True,
             max_tokens=320,
             temperature=0.1,
             timeout=20,

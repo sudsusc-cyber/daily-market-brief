@@ -88,7 +88,13 @@ def test_real_byline_requires_source_binding_even_if_model_accepts_wrong_person(
     client = SimpleNamespace(chat=lambda *a, **k: SimpleNamespace(text='▦ 1: yes | score=5 | '+news.title))
     result = filter_one(FigureBundle('黄仁勋', 'query', 'Jensen Huang', [news]), client=client)
     assert not result.items
-    assert result.content_rejections == ['index=1 reason=speaker_identity_unverified']
+    assert result.verification_audit[0]['screened'][0]['reason'] == 'speaker_identity_unverified'
+    # A stale or unsolicited answer cannot bypass the same gate after scoring.
+    from src.processors.figure_filter import _parse_output_result
+
+    reply = client.chat('').text
+    parsed = _parse_output_result(reply, [news], person='黄仁勋', person_en='Jensen Huang')
+    assert not parsed.items and parsed.rejected_indexes == {1: 'speaker_identity_unverified'}
 
 
 def test_binding_is_archived_and_revalidated_by_thesis():
@@ -134,3 +140,29 @@ def test_context_recovery_is_bounded_and_keeps_rss_immutable(monkeypatch):
     other = item(title)
     news_context.enrich_speaker_context([FigureBundle('Jane Smith', 'query', items=[other])])
     assert other.speaker_context_diagnostic == 'context_timeout' and len(calls) == 1
+
+
+@pytest.mark.parametrize("title", [
+    "Jane Smith said in 1999 that chip prices would fall.",
+    "In 1987, Jane Smith warned of a credit crunch.",
+    "32 years ago, Jane Smith explained why chip prices were low.",
+    "Jane Smith said ten years ago that demand was rising.",
+    "黄仁勋多年前表示芯片需求会上升。",
+    "黄仁勋在1999年表示需求保持强劲。",
+])
+def test_old_speeches_do_not_reenter_as_current_headlines(title):
+    from src.collectors.figures import _passes_first_filter
+
+    assert not _passes_first_filter(item(title))
+
+
+@pytest.mark.parametrize("title", [
+    "Jane Smith said demand was higher than in 1999.",
+    "Jane Smith says chip prices are lower than ten years ago.",
+    "黄仁勋表示芯片需求高于十年前的水平。",
+    "黄仁勋表示今年的产量是1999年的两倍。",
+])
+def test_current_speaker_can_compare_previous_decades(title):
+    from src.collectors.figures import _passes_first_filter
+
+    assert _passes_first_filter(item(title))

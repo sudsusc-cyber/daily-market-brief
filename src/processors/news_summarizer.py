@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from src.collectors.company_news import CompanyNewsBundle, NewsItem, _is_relevant
 from src.processors.edition_composition import compose_company_rows
+from src.processors.editorial_rules import COMPANY, record_choice, report_card
 from src.processors.html_safe import (
     FOOTNOTE_ANCHOR_STYLE,
     FOOTNOTE_RE,
@@ -40,10 +41,8 @@ from src.processors.news_selection import (
 )
 from src.processors.presentation_vocabulary import COMPANY_DISPLAY_NAMES
 from src.processors.source_grounding import (
-    INSTRUCTION,
     grounded_text,
     recover_selected_translations,
-    source_prompt,
 )
 from src.renderer.news_prose import sentence_end
 from src.utils.email_typography import EMAIL_EDITORIAL_SERIF
@@ -77,52 +76,7 @@ class CompanyNewsSummary:
 _CN_NAME_HINT = COMPANY_DISPLAY_NAMES
 
 
-_TASK_INSTRUCTION = """\
-任务:对给定的"持仓公司当日新闻列表",生成一份"公司分行"的中文简报。
-
-【输出格式】
-
-每家公司输出一行,格式严格为:
-  <strong>公司中文名</strong> —— 一句话摘要<sup>[N]</sup>
-
-- <strong>...</strong> 标签包住公司名,标签必须出现
-- 公司中文名后接全角破折号 —— 然后接摘要(用于视觉分隔)
-- 公司中文名:4-6 字常用译名(微软、好市多、苹果、英伟达、台积电、穆迪、
-  谷歌、伯克希尔、可口可乐、运通、腾讯、泡泡玛特、万事达、林德)
-- 一句话摘要:40-60 字,陈述客观事实
-- <sup>[N]</sup> 是脚注序号,N 必须等于下面"输入数据"里这条新闻的"#" 编号
-- 当某家公司没有重要新闻时,**这家公司不出现在输出中**(不要写"无重要新闻")
-- 当全部公司都没有重要新闻时,只输出一行:持仓今日无重要动态。
-
-【输出示例】
-
-<strong>苹果</strong> —— App Store 抽成案被驳回,案件移交最高法院。<sup>[1]</sup>
-<strong>英伟达</strong> —— Arrive AI 部署 Isaac Sim 与 Blackwell GPU 用于机器人视觉训练。<sup>[2]</sup>
-<strong>腾讯</strong> —— 4 月获 154 款游戏版号;开源轻量端侧翻译模型。<sup>[3]</sup>
-
-【内容标准】
-
-按长期价值投资的用途选稿，而非按热度或为每家公司填满一行。
-值得报道：影响持续盈利、现金流、竞争优势、客户需求、定价权、资本配置、治理或重大风险的事实。
-包括业绩质量与业务结构、重大合同和商业化进展、研发与产能、重大监管/诉讼、关键管理层和并购。
-早期产品/技术变化可以入选，不要求已有收入或金额，但原文须有具体进展和清楚的业务关联。
-不要把“重大公告”当成硬门槛：可核验的产品能力、客户采用、隐私规则、收费或渠道变化等经营增量，也值得保留。
-在同样通过事实与公司归属核验的前提下，优先覆盖更多有独立经营增量的公司，不要只挑最轰动的一条。
-联名/合作本身不等于有价值：优先渠道、授权经济性、客户采用和销量证据；仅换包装、礼盒、配色从略。
-只有第三方使用或兼容某平台、获奖宣传、参会站台、资金流/持仓排名、使用教程与折扣推广，不应占据持仓动态。
-不必写额外的“利好长期价值”结论；正文只报道来源支持的事实，不代替读者作投资判断。
-同等重要时优先新增经营信息；有价值的消息少时允许少刊，不以低信息量材料凑数。
-不值得报道:股价波动本身、"分析师上调评级"类二手观点、KOL 评论、八卦花边、
-  已被市场充分消化的旧闻、列表/排行类文章
-
-【风格】
-
-- 平实自然,严禁 AI 腔
-- 主动语态:"苹果暂停 App Store 抽成变更" 而不是被动语态
-- 数字用阿拉伯数字
-- 不要前言、总结、过渡句
-- 输出**只有**公司分行,每行独立一行(用换行分隔),每行必须以 <strong> 开头
-"""
+_TASK_INSTRUCTION = COMPANY.instruction()
 
 
 _SILENCE_INSTRUCTION = """\
@@ -216,8 +170,7 @@ def _format_input(bundles: list[CompanyNewsBundle]) -> tuple[str, list[NewsItem]
             it.related_holding_tickers = tuple(sorted(source_companies.get(it.url, {b.holding.ticker})))
             flat_items.append(it)
             n = len(flat_items)
-            src = f" — {it.source}" if it.source else ""
-            lines.append(f"  #{n}. 原始标题={it.title} {source_prompt(it)}{src}\n原始摘要={it.summary}")
+            lines.append(report_card(n, it, cn_name))
     return "\n".join(lines), flat_items
 
 
@@ -293,6 +246,17 @@ def _render_summary_segment(
     return render_text_with_footnotes(text, FOOTNOTE_RE, footnote_idx, builder)
 
 
+def _selection_rows(reply, flat_items, allowed, audit, attempt):
+    """Resolve new IDs against collector metadata. Old HTML remains untrusted."""
+    picks = record_choice(reply, allowed, audit, attempt=attempt)
+    if picks is None:
+        # Legacy clients can only cite candidates, never provide publishable prose.
+        return reply if "<strong>" in reply or FOOTNOTE_RE.search(reply) else ""
+    if not picks:
+        return "持仓今日无重要动态。"
+    return "\n".join(f"[{i}]" for i in picks)
+
+
 def _is_no_important_output(text: str) -> bool:
     """识别 prompt 约定的“全部不重要”有效结果，避免误判成解析失败。"""
     cleaned = strip_all_tags(text).strip()
@@ -323,6 +287,11 @@ def _rebuild_safe_summary(
     row_re = re.compile(r"<strong>(.+?)</strong>\s*[——\-:、]+\s*(.+)", re.DOTALL)
     raw_rows: list[tuple[str, str]] = []
     for line in cleaned:
+        pick = re.fullmatch(r"\[([1-9][0-9]{0,4})\]", line)
+        if pick and int(pick[1]) <= len(flat_items):
+            item = flat_items[int(pick[1]) - 1]
+            raw_rows.append((_CN_NAME_HINT.get(item.holding_ticker, ""), line))
+            continue
         match = row_re.match(line)
         if match:
             raw_rows.append((match.group(1).strip(), match.group(2).strip()))
@@ -353,7 +322,7 @@ def _rebuild_safe_summary(
             logger.warning("news_summarizer.company_source_mismatch company=%r", company)
             continue
         claim = FOOTNOTE_RE.sub("", strip_all_tags(summary)).strip()
-        supported, mapping = grounded_text(claim, cited)
+        supported, mapping = grounded_text(claim or None, cited)
         if not supported:
             rejections.append(f"{company}: no_self_contained_supported_excerpt")
             continue
@@ -476,12 +445,10 @@ def _recover_company_coverage(raw_text, summary, flat_items, selected, *, client
                              for index, item in alternatives],
               "before_sources": len(summary.footnotes), "status": "attempted"}
     audit.append(record)
-    payload = "\n".join(
-        f"#{index} 【{_CN_NAME_HINT.get(item.holding_ticker, item.holding_ticker)}】"
-        f"原始标题={item.title} 原始摘要={item.summary} {source_prompt(item)}"
-        for index, item in alternatives)
+    payload = "\n".join(report_card(index, item, _CN_NAME_HINT.get(item.holding_ticker, ""))
+                        for index, item in alternatives)
     response = client.chat(
-        payload, task_extra=_TASK_INSTRUCTION + INSTRUCTION + "\n【补选】首选来源未通过刊发核验。只从上述其他候选中选择有独立经营信息的新闻；不必凑数，不重复已刊公司。编号必须使用原编号。",
+        payload, task_only=True, task_extra=_TASK_INSTRUCTION + "\n补选只用本批原编号，可选 0。",
         max_tokens=1600, temperature=0.2, thinking=False, timeout=20,
     )
     if not response.text or _is_no_important_output(response.text):
@@ -489,7 +456,11 @@ def _recover_company_coverage(raw_text, summary, flat_items, selected, *, client
         return summary
     allowed = {index for index, _ in alternatives}
     lines = []
-    for line in response.text.splitlines():
+    picked = _selection_rows(response.text, flat_items, allowed, audit, 1)
+    if not picked or _is_no_important_output(picked):
+        record["status"] = "no_supported_alternative"
+        return summary
+    for line in picked.splitlines():
         indexes = {footnote_idx(match) for match in FOOTNOTE_RE.finditer(line)}
         if indexes and indexes <= allowed:
             lines.append(line)
@@ -529,18 +500,14 @@ def summarize(
     audit = [editorial_audit, {"phase": "candidate_window", "available": sum(len(b.items) for b in bundles if not b.error),
               "considered": len(flat_items), "per_company_limit": 15}]
     for attempt in range(1, _MAX_SUMMARY_ATTEMPTS + 1):
-        task_instruction = _TASK_INSTRUCTION + INSTRUCTION
+        task_instruction = _TASK_INSTRUCTION
         if history is not None:
             task_instruction += history.context("company")
         if attempt > 1:
-            task_instruction += """
-
-【重试修正】上一次输出为空、格式不完整或没有有效来源脚注。这次必须直接按约定
-逐行输出；若全部不重要，只输出“持仓今日无重要动态。”。
-"""
+            task_instruction += "\n重试修正。只写输入中的有效编号，不重复。无合格稿写 0。"
         resp = client.chat(
             payload,
-            task_extra=task_instruction,
+            task_extra=task_instruction, task_only=True,
             max_tokens=2000,
             temperature=0.2,
             thinking=False,
@@ -554,6 +521,8 @@ def summarize(
             continue
 
         raw_text = resp.text.strip()
+        if not _is_no_important_output(raw_text):
+            raw_text = _selection_rows(raw_text, flat_items, range(1, len(flat_items) + 1), audit, attempt)
         if _is_no_important_output(raw_text):
             logger.info("news_summarizer.silence attempt=%d", attempt)
             return CompanyNewsSummary(summary_html="", is_silence=True, selection_audit=audit)

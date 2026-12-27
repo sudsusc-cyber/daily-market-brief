@@ -24,7 +24,18 @@ from src.processors.presentation_vocabulary import (
 HOLDINGS = [*ACTIVE_HOLDINGS, Holding("0700.HK", "腾讯控股", "tencent.com"),
             Holding("9992.HK", "泡泡玛特", "popmart.com")]
 
-PRESENTATION_VERSION = 22
+PRESENTATION_VERSION = 28
+_MEDIA_LABELS_V24 = {label.casefold(): group for group in (
+    *_PUBLISHERS.values(),
+    ("Forbes", "福布斯"),
+    ("Dallas News", "达拉斯新闻"),
+    ("New York Post", "纽约邮报"),
+    ("The New York Times", "New York Times", "纽约时报"),
+    ("The Washington Post", "Washington Post", "华盛顿邮报"),
+    ("The Guardian", "卫报"),
+    ("The Economist", "经济学人"),
+) for label in group}
+_SPEAKER_LABELS_V24 = {"Dario Amodei": ("达里奥·阿莫代伊", "达里奥·阿莫迪")}
 # Exchange identifiers and listing suffixes are a grammar, independent of issuers.
 _EXCHANGES = r"NASDAQ(?:GS|GM|CM)?|NYSE(?:ARCA|AMERICAN)?|AMEX|HKEX|SEHK|LSE|XNAS|XNYS|XHKG|SSE|SZSE|TSX|ASX|TSE|XETRA|EURONEXT"
 _QUALIFIED = re.compile(
@@ -91,6 +102,45 @@ def _known_bare_listing(match: re.Match, text: str) -> str:
                 ):
                     return ""
     return match[0]
+
+
+def _without_wire_promotion(text: str, original: str) -> str:
+    """Match a wire's exact issuer before dropping a self-awarded superlative."""
+    wire = re.match(
+        r"(?P<company>[A-Z][A-Za-z .&-]{1,50}?)(?: \([A-Z]+: [A-Z.]+\))?, "
+        r"a (?:leading global|globally leading) [a-zA-Z -]{2,48} company, (?:today )?announced\b",
+        original,
+    )
+    if not wire:
+        return text
+    return re.sub(
+        r"^全球领先的[一-鿿A-Za-z ]{2,32}公司\s*(?=" + re.escape(wire["company"])
+        + r"\s*(?:今日|今天)?宣布)", "", text, count=1,
+    )
+
+
+def _compact_shared_background(text: str, original: str) -> str:
+    """Keep both market facts when the headline and lead share a trailing clause."""
+    fields = original.strip().splitlines()
+    if len(fields) != 2:
+        return text
+    # A headline often uses present tense while its lead uses the past.
+    # Require the complete English adjunct twice, allowing only regular -ed.
+    title, lead = (re.sub(r"\b([a-z]{4,})ed\b", r"\1", field.strip().casefold()) for field in fields)
+    shared = re.search(r"\b(?:as|while|with|amid|before|after) (?:[a-z]+ ){4,18}[a-z]+(?=\.?$)", title)
+    if not shared or not re.search(r"\b" + re.escape(shared[0]) + r"(?=$|[.,;]| (?:amid|during)\b)", lead):
+        return text
+    # Only remove a verbatim, non-quantitative observation. A qualifier,
+    # quoted passage or event predicate is not a free-standing background.
+    pair = re.match(
+        r"(?P<title>[^，。；！？：‘’“”\n]{4,120})，(?P<context>[一-鿿]{8,60})。"
+        r"(?P<lead>[^，。；！？：‘’“”\n]{4,120})，(?P=context)(?=。|$)", text,
+    )
+    if (not pair or not re.search(r"关注|等待|聚焦|留意|观望", pair["context"])
+            or re.search(r"若|如果|除非|由于|尽管|虽然|未|不再|不会|可能|预计", pair["context"])
+            or re.match(r"若|如若|如果|除非|由于|尽管|虽然|随着|当.+时", pair["title"])):
+        return text
+    return pair["title"] + "。" + text[pair.start("lead"):]
 
 
 def present(text: str, *, source_name: str = "", original_text: str = "", _version: int = PRESENTATION_VERSION) -> Presentation:
@@ -171,6 +221,7 @@ def present(text: str, *, source_name: str = "", original_text: str = "", _versi
         if _version == 6:
             text = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", separator, text)
     source = plain_source(source_name)
+    media_group = _MEDIA_LABELS_V24.get(source.casefold(), ())
     if _version >= 7 and source:
         # A translation can collapse the RSS double-space delimiter. Only remove
         # that tail when the immutable excerpt proves it was publisher metadata.
@@ -178,8 +229,17 @@ def present(text: str, *, source_name: str = "", original_text: str = "", _versi
         metadata_tail = re.search(r"(?:\s+[-–—|]\s*|\s{2,})" + re.escape(source) + r"\s*$", raw, re.I)
         if metadata_tail and len(re.findall(re.escape(source), raw, re.I)) == len(re.findall(re.escape(source), text, re.I)):
             record("publisher_tail_from_source", re.sub(r"(?:\s*[-–—|]+\s*|\s+)" + re.escape(source) + r"[。.]?\s*$", "", text, flags=re.I))
+        if _version >= 24 and metadata_tail:
+            # 仅处理该来源自己的中文尾标。正文中引述的刊名、其他媒体的署名均保留。
+            for label in media_group:
+                if label.isascii() or len(re.findall(re.escape(source), raw, re.I)) != text.count(label):
+                    continue
+                name = re.escape(label)
+                suffix = rf"(?:\s*[-–—|]+\s*|\s{{2,}})(?:《{name}》|{name})[。.]?\s*$"
+                record("publisher_tail_from_source", re.sub(suffix, "", text))
     aliases = {source} if source else set()
-    aliases.update(n for group in _PUBLISHERS.values() for n in group)
+    aliases.update(n for group in _PUBLISHERS.values() for n in group
+                   if _version < 24 or n.isascii() or group == media_group)
     # Strip only a terminal publisher field, never an attribution in prose.
     for _ in range(4):
         before = text
@@ -227,11 +287,18 @@ def present(text: str, *, source_name: str = "", original_text: str = "", _versi
     qualified = _QUALIFIED
     if _version >= 11:
         qualified = re.compile(_QUALIFIED.pattern.replace(_EXCHANGES, _EXCHANGES + "|TW|OTC|OTCQX|OTCQB"), re.I)
-    record("qualified_listing", qualified.sub("", text))
+    def listing_gap(match):
+        # 证券代码原本隔开公司名与英文职衔。移除后不要把两词粘在一起。
+        if (_version >= 24 and re.search(r"[A-Za-z0-9]$", match.string[:match.start()])
+                and re.match(r"(?:CEO|CFO|COO|CTO)(?![A-Za-z])", match.string[match.end():])):
+            return " "
+        return ""
+
+    record("qualified_listing", qualified.sub(listing_gap, text))
     if _version >= 22:
         # Some wires print an issuer as Microsoft (MSFT:NASDAQ). Remove this
         # listing before company_body elides the repeated issuer name.
-        record("qualified_listing", _REVERSED_QUALIFIED.sub("", text))
+        record("qualified_listing", _REVERSED_QUALIFIED.sub(listing_gap, text))
     record("issuer_listing", _PARENS.sub(lambda m: _known_bare_listing(m, text), text))
     if _version >= 4:
         record("issuer_listing", re.sub(r"\s*[（(](\d{4,5})[)）]",
@@ -251,7 +318,19 @@ def present(text: str, *, source_name: str = "", original_text: str = "", _versi
     if _version >= 12 and chinese_prose(text):
         from src.collectors.figures import FIGURES
         display = {'苏妈': '苏姿丰', '皮叉': '桑达尔·皮查伊', '奥特曼': '山姆·奥特曼', '纳德拉': '萨提亚·纳德拉'}
-        terms.update({en: display.get(cn, cn) for cn, _, _, en in FIGURES if re.search('[一-鿿]', cn)})
+        people = {en: display.get(cn, cn) for cn, _, _, en in FIGURES if re.search('[一-鿿]', cn)}
+        terms.update(people)
+        if _version >= 24:
+            # English word boundaries fail when a full name touches CJK prose.
+            # Require the full source name too. Never expand a surname or role.
+            for en, cn in people.items():
+                name = r"(?<![A-Za-z0-9·'-])" + re.escape(en) + r"(?![A-Za-z0-9·'-])"
+                if en and re.search(name, original_text):
+                    record("entity_display_name", re.sub(name, cn, text))
+            # Chase alone can also be a verb. Only localize the bank in an
+            # explicit bank-person possessive, never within JPMorgan Chase.
+            if re.match(r"^Chase[’']s Jamie Dimon\b", original_text):
+                record("entity_display_name", re.sub(r"^Chase\s*的\s*(?=杰米·戴蒙)", "大通银行的", text))
     for name, translated in terms.items():
         protected = "|".join(re.escape(n) for n in sorted(aliases, key=len, reverse=True))
         pattern = protected + r"|(?P<term>\b" + re.escape(name) + r"\b)"
@@ -296,11 +375,159 @@ def present(text: str, *, source_name: str = "", original_text: str = "", _versi
                        + ('升至' if rising else '降至') + match['year'] + '年以来' + match['extreme'] + '。')
     if _version >= 6:
         text = text.replace(separator, ' ')
+    if _version >= 25 and "全球领先的" in text:
+        record("wire_promotion", _without_wire_promotion(text, original_text))
+    if _version >= 25 and "\n" in original_text:
+        record("shared_headline_background", _compact_shared_background(text, original_text))
     return Presentation(text.strip(), tuple(dict.fromkeys(operations)), _version)
 
 
 def publication_text(text: str, *, source_name: str = "") -> str:
     return present(text, source_name=source_name).text
+
+
+def _reported_sentence(text: str) -> str:
+    """Retain the speaker, role and speech act when the remainder is a fragment."""
+    if text.endswith(("。", "？", "！", "?", "!", "…", "”", "’")):
+        return text
+    return text + "。"
+
+
+def _independent_statement(body: str) -> bool:
+    """只省略主语明确的中性转述。无法确认首分句的主谓结构时，保留报道句。"""
+    first = re.split(r"[，,；;：:。！？?!]", body, maxsplit=1)[0]
+    if re.match(r"自己|本人|[他她它其我]|该公司|旗下|已|仍|正|曾|未|不|没|将|会|要|拟", first):
+        return False
+    # 先找显式主语，再看谓语。单独的动词短语不能借用署名充当主语。
+    return bool(re.match(r"[^，。；：！？“”]{2,48}?(?:是|有|将|已|正在|目前|仍然|如今|可能|不会|需要|可以)", first))
+
+
+def _bound_voice_prose(text: str, name: str, original: str, version: int) -> str | None:
+    """只整理可从原句复核的完整句式。引号内原样保留，混排间距由邮件统一处理。"""
+    speaker = r"(?:" + name + r")\s*"
+    known = "|".join(map(re.escape, COMPANY_DISPLAY_NAMES.values()))
+    issuer = r"(?P<issuer>[A-Za-z][A-Za-z0-9&.-]{1,35}?|" + known + r")\s*"
+    quote = r"(?P<quote>“[^“”\n]{1,80}”)"
+    # 署名已经指明谁在说话，听众和判断的限定条件仍是正文的一部分。
+    audience = r"(?P<who>(?:国会|议会|董事会|员工|股东|投资者|分析师|记者|媒体|议员|客户|监管机构))"
+    told = re.fullmatch(speaker + "告诉" + audience + r"(?P<body>[，：].+)", text)
+    if told and re.search(speaker + r"(?:(?:told|tells)\s|告诉)", original, re.I):
+        if version >= 26:
+            return _reported_sentence(text)
+        return f"向{told['who']}表示{told['body']}"
+
+    if version >= 25:
+        # A byline alone cannot be the grammatical subject of a warning.
+        affiliation = r"(?:[^，。；：！？“”]{0,42}?(?:的|CEO|CFO|CTO|董事长|首席执行官|总裁)\s*)?"
+        if (re.fullmatch(affiliation + speaker + r"(?:警告|否认|预计|预测|强调|承认)(?:称)?[，：].+", text)
+                and re.search(speaker + r"(?:warns?|warned|denies|denied|expects?|predicts?|stresses|admits?)\b", original, re.I)):
+            return _reported_sentence(text)
+        # A quoted label followed by an action needs the reporting subject.
+        # Retain the complete line rather than extending the quotation.
+        label = re.match(affiliation + speaker + r"(?:表示|称|说)[，：]?\s*(?:自己)?"
+                         + quote + r"，(?:并|还|但)", text)
+        if label and (version >= 26 or not label["quote"].endswith(("了”", "啦”", "。”", "！”", "？”"))):
+            return _reported_sentence(text)
+    role = issuer + r"(?:CEO|首席执行官)\s*"
+    speech = re.fullmatch(r"(?:" + role + r")?" + speaker + r"(?:表示|称|说)[，：]?\s*(?P<body>.+)", text)
+    if speech:
+        body = speech["body"]
+        # 「自己」不能脱离「某某表示」单独领起引语。不能删「自己研发」等实义用法。
+        if (version < 26 and re.fullmatch(r"自己" + quote + r"，并[^。？！?!]+。?", body)
+                and re.search(speaker + r"(?:says|said) (?:he|she)(?:[’']s| is| was)\s+[‘“\"']", original, re.I)):
+            return body[2:].removesuffix("。") + "。"
+        # 保留随职衔一起被省略的公司名。原句必须明确写出该公司及其产品。
+        company = speech["issuer"]
+        product = re.match(r"(?:广泛|全面|正式)?(?:发布|推出|开放)其\s*([A-Z][A-Za-z0-9-]+)", body)
+        if (company and product and re.match(
+            re.escape(company) + r"\s+(?:\([^()]+\)\s+)?CEO\s+" + speaker +
+            r"(?:said|says) (?:a |the )?(?:(?:broad|wide|full|public|official) )?"
+            r"(?:release|launch|rollout) of its " + re.escape(product[1]) + r"\b", original, re.I
+        )):
+            return body.replace("其", company + "的", 1)
+
+        # 先交代动作，再给出对此事的评价。只重排单一行动和完整、无内嵌分句的背景。
+        assessment = re.fullmatch(
+            r"这是" + quote + r"，" + issuer + r"作为(?P<context>履行[^，。；：]{2,60})的一部分，"
+            r"(?P<event>开始[^，。；：！？?!]{2,90})。?", body,
+        )
+        if assessment and re.match(
+            speaker + r"call(?:s|ed)? it\b.+\bas " + re.escape(assessment["issuer"]) + r" start(?:s|ed)?\b",
+            original, re.I,
+        ):
+            if version >= 26:
+                facts = "{issuer}{event}，这是{context}的一部分。".format(**assessment.groupdict())
+                return facts + text[:speech.start("body")] + "这是" + assessment["quote"] + "。"
+            return "{issuer}{event}，这是{context}的一部分，也是{quote}。".format(**assessment.groupdict())
+
+    call = re.fullmatch(quote + r"：\s*" + issuer + r"(?P<role>负责人|首席执行官)\s*" + speaker
+                        + r"呼吁(?P<action>[^，。；：！？?!]{2,80})。?", text)
+    if version >= 24 and not call:
+        call = re.fullmatch(issuer + r"(?P<role>负责人|首席执行官|CEO)\s*" + speaker
+                            + r"呼吁(?P<action>[^，。；：！？?!]{2,80})，称" + quote + r"。?", text)
+    if call and re.match(
+        r"""^[‘“"'].{1,120}[’”"']:\s+""" + re.escape(call["issuer"]) + r" chief " + speaker + r"call(?:s|ed)? for\b",
+        original, re.I,
+    ):
+        return "{issuer}{role}呼吁{action}，称{quote}。".format(**call.groupdict())
+    return None
+
+
+def _reported_voice(text: str, leading: str, name: str, original: str) -> str | None:
+    """署名只可替代独立陈述的报道框架。保留发言动作、指代、条件与引语边界。"""
+    report = re.fullmatch(
+        leading + r"(?P<audience>对[^，。；：:]{1,40})?"
+        r"(?P<act>表示|称|说|指出|认为|警告(?:称)?|否认|预计|预测|强调|承认|呼吁|承诺|宣布|写道)"
+        r"\s*[：:，,]?\s*(?P<body>.+)", text, re.I,
+    )
+    if not report:
+        if re.match(leading + r"(?:将|把).+(?:称为|视为|形容为).+", text, re.I):
+            return _reported_sentence(text)
+        return None
+    if re.search(r"称|表示|否认|批评|警告|said|warn|denied", report["role"] or "", re.I):
+        return text
+    if report["audience"] or report["act"] not in ("表示", "称", "说"):
+        return _reported_sentence(text)
+
+    body = report["body"].strip()
+    if re.match(r"这|那|此举|此事", body):
+        # 不能让「这」脱离评价人，成为记者替这件事下的判断。
+        return _reported_sentence(text)
+    # 仅当原句和译句同为整段直接引语时，才让引语独立出现。
+    # 不能把词组、引语以外的承诺或记者补充的背景放进引号，也不改人称。
+    speaker = r"(?<![A-Za-z])(?:" + name + r")\s*"
+    said = speaker + r"(?:(?:says?|said)\b|表示|说|称)\s*[,，:：]?\s*"
+    direct = re.fullmatch(
+        said + r"""(?:“[^“”\n]+”|"[^"\n]+"|‘[^‘’\n]+’)[.。!?！？]?""", original, re.I,
+    )
+    quoted = re.fullmatch(r'(?:“([^“”\n]+)”|"([^"\n]+)")([。！？]?)', body)
+    if direct:
+        return body if quoted else _reported_sentence(text)
+    if quoted:
+        # 只有译文给整段转述套了引号。还原为报道句，保留原有的每个字及发言者。
+        if re.search(said, original, re.I) and not re.search(r"""[“‘"「『]|(?<!\w)'""", original):
+            head = text[:report.end("act")]
+            clause = quoted[1] or quoted[2]
+            if quoted[3] and not clause.endswith(("。", "？", "！")):
+                clause += quoted[3]
+            return _reported_sentence(head + "，" + clause)
+        return _reported_sentence(text)
+    if re.search(r'[“”"]', body):
+        return _reported_sentence(text) if re.search(said, original, re.I) else None
+
+    # 省略主语的动作、代词回指和带条件的推测必须读得出是谁的判断。
+    # 来源是局部引语而译文没有对应引号时，不据此推断指代。
+    if re.search(r"""[“‘"]""", original):
+        return None
+    if re.search(said + r"(?:that\s+)?(?:I|we|he|she|they)\b", original, re.I):
+        return _reported_sentence(text)
+    qualified = re.search(
+        r"如果|假如|若|除非|只要|只有|即使|一旦|前提|条件下|取决于|可能|或将|有望|恐怕|预计|预期|"
+        r"预测|不排除|尚未|未必|不会|并非|并未|无法|据称", body,
+    )
+    if qualified or not _independent_statement(body):
+        return _reported_sentence(text)
+    return None
 
 
 def voice_text(text: str, person: str, *, binding: dict | None = None, _version: int = PRESENTATION_VERSION) -> str:
@@ -320,15 +547,42 @@ def voice_text(text: str, person: str, *, binding: dict | None = None, _version:
     if not person:
         return text
     bound = (_version >= 16 and isinstance(binding, dict) and binding.get('person') == person)
+    if (_version >= 24 and bound and binding.get("kind") == "named_speech"
+            and person in _SPEAKER_LABELS_V24 and isinstance(binding.get("excerpt"), str)
+            and re.search(r"\b" + re.escape(person) + r"\b", binding["excerpt"], re.I)):
+        names.update(_SPEAKER_LABELS_V24[person])
     if bound and binding.get('kind') == 'resolved_surname':
         full = str(binding.get('full_name', ''))
         if full in names and ' ' in full:
             names.add(full.rsplit(' ', 1)[-1])
     name = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    if _version >= 28 and bound:
+        from src.processors.signed_voice import signed_text
+
+        original = binding.get("excerpt") or ""
+        # Retain a verified product owner or place a verified assessment
+        # after its antecedent. Never substitute an employer for the speaker.
+        if original and ("发布其" in text or "推出其" in text or "开放其" in text or "作为履行" in text):
+            text = _bound_voice_prose(text, name, original, _version) or text
+        return signed_text(text, person, binding=binding)
+    if _version >= 23 and bound and isinstance(binding.get('excerpt'), str) and binding['excerpt']:
+        prose = _bound_voice_prose(text, name, binding['excerpt'], _version)
+        if prose is not None:
+            return prose
     role = r"(?P<role>(?:[^，。；:：!?]{1,50}?\s*)?(?:CEO|CFO|CTO|首席执行官|董事长|总裁)\s*)?"
     # Parenthesized local-script spelling may accompany an exact known name.
     spelling = r"(?:\s*[（(][가-힣ぁ-ゟ゠-ヿ· ]{2,20}[)）])?"
     leading = "^" + role + "(?:" + name + ")" + spelling + r"\s*"
+    if (_version >= 26 and bound and binding.get("kind") in ("named_speech", "resolved_surname")
+            and isinstance(binding.get("excerpt"), str) and binding["excerpt"]):
+        # A subsequent action needs its subject even when the source opens
+        # with a fragment of quoted speech or uses a different reporting verb.
+        if (_version >= 27 and re.match(leading + r"(?:称|说|表示|指出)", text, re.I)
+                and re.search(r"[，。；](?:并|还|又|也|随后|同时)?(?:呼吁|承诺|要求|敦促|警告|宣布|提议|建议|决定|拒绝)", text)):
+            return _reported_sentence(text)
+        prose = _reported_voice(text, leading, name, binding["excerpt"])
+        if prose is not None:
+            return prose
     if bound:
         # The name is redundant with the byline, but warning/denial/expectation
         # is part of the claim. Keep that speech act verbatim. Surnames require
@@ -396,6 +650,15 @@ def company_body(text: str, ticker: str, *, _version: int = PRESENTATION_VERSION
                 # Keep ownership/modifier and coordinated subjects intact.
                 if re.match(r"的|旗下|支持的|投资的|和|与|及|['’]s\b", body):
                     return text
+            # 品牌、子公司及产品名可能共享公司简称。中文没有词界，只有明确
+            # 的分隔符或后接谓语才能确定名称结束，不能从长名称中截掉短前缀。
+            if (_version >= 26 and not re.match(r"\s*[：:，,│|]", text[match.end():])
+                    and not re.match(
+                        r"于|在|从|自|因|对|被|由|将|已|正|拟|计划|预计|宣布|表示|称|发布|推出|"
+                        r"扩大|增加|减少|调整|上调|下调|收购|出售|投资|签署|达成|获得|完成|"
+                        r"开始|停止|暂停|恢复|面临|遭遇|回应|否认|披露|报告|同意|决定|确认|启动", body,
+                    )):
+                return text
             # Possessive subjects must remain explicit (e.g. Google's supplier).
             if len(body) >= 6 and not re.match(r"的|['’]s\b", body):
                 return body
@@ -429,7 +692,7 @@ def replay_presentation(validated: str, row: dict) -> str:
     if version == 3:
         output = present(validated, source_name=str(row.get("source_name", "")), _version=3).text
         return voice_text(output, str(row.get("presentation_speaker", "")), _version=version) if row.get("presentation_speaker") else output
-    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, PRESENTATION_VERSION):
+    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, PRESENTATION_VERSION):
         output = present(validated, source_name=str(row.get("source_name", "")), original_text=str(row.get("excerpt", "")), _version=version).text
         if version >= 18 and row.get('source_kind') == 'analysis':
             output = '作者分析：' + output
