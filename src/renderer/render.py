@@ -315,7 +315,7 @@ def _voice_body(point, summary) -> str:
 
     evidence = getattr(point, "evidence", ())
     if evidence and all(
-        row.get("presentation_version") == PRESENTATION_VERSION
+        row.get("presentation_version") in (28, PRESENTATION_VERSION)
         and row.get("presentation_speaker") == summary.person for row in evidence
     ):
         return point.text
