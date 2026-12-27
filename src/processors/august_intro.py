@@ -5,7 +5,7 @@
 改写为简短、有哲学意味、文笔讲究的开场白(60-110 字,prompt 内硬约束)。
 
 设计要点:
-- 输入是当日全部 StockSignal(含 ticker/last_close/sma_120/sma_200/signal/error)
+- 输入是当日全部 StockSignal，按各自策略列出参考线、用途及偏离度
 - 输出是单段中文,直接渲染到模板
 - 行文基调:Berkshire 致股东信 / Howard Marks Memo / 巴菲特价值投资框架
 - 失败时返回 None,模板降级到原文案
@@ -14,8 +14,11 @@
 from __future__ import annotations
 
 import logging
+import math
+from collections import Counter
 from typing import Any
 
+from src.collectors.stocks import StockSignal, _judge_signal
 from src.processors.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -48,26 +51,40 @@ _TASK_INSTRUCTION = """\
 """
 
 
-def _format_input(signals: list[Any]) -> str:
-    """把 list[StockSignal] 序列化为 LLM 可读的简表。"""
-    n_lump = sum(1 for s in signals if s.signal == "LUMP_SUM")
-    n_dca = sum(1 for s in signals if s.signal == "DCA")
-    n_none = sum(1 for s in signals if s.signal == "NONE")
-    n_err = sum(1 for s in signals if s.error)
+def _signal_detail(s: StockSignal) -> str | None:
+    """与持仓表使用同一组参考线。只要买入线有效，观察线缺失不影响信号。"""
+    if s.error:
+        return None
+    try:
+        # 复用采集器的有效性检查和大额优先规则，不用四舍五入后的偏离度判断。
+        expected = _judge_signal(s.last_close, s.sma_120, s.sma_200,
+                                 ticker=s.holding.ticker, sma_250d=s.sma_250d)
+        if expected != s.signal:
+            return None
+        roles = ("定投 DCA" if s.strategy.dca_line else "仅观察，不触发", "大额 LUMP_SUM")
+        refs = []
+        for line, role in zip(s.reference_lines, roles, strict=True):
+            value, delta = line["value"], line["delta"]
+            valid = (value is not None and math.isfinite(value) and value > 0
+                     and delta is not None and math.isfinite(delta * 100))
+            deviation = f"{delta * 100:+.1f}%" if valid else "—"
+            refs.append(f"{line['label']}（{role}）:{deviation}")
+        return f"{s.last_close:.2f} | {' / '.join(refs)} | {s.signal}"
+    except (AttributeError, ArithmeticError, TypeError, ValueError):
+        return None
 
-    lines = [f"信号汇总:LUMP_SUM={n_lump},DCA={n_dca},无信号={n_none},取数失败={n_err}"]
-    lines.append("")
-    lines.append("逐只明细(ticker | 现价 | 120w | 200w | 信号):")
+
+def _format_input(signals: list[StockSignal]) -> str:
+    """取数失败不计入无信号，不向模型传递异常详情。"""
+    counts = Counter()
+    rows = []
     for s in signals:
-        if s.error:
-            lines.append(f"- {s.holding.ticker} | 取数失败")
-            continue
-        d120 = "—" if s.delta_120 is None else f"{s.delta_120 * 100:+.1f}%"
-        d200 = "—" if s.delta_200 is None else f"{s.delta_200 * 100:+.1f}%"
-        lines.append(
-            f"- {s.holding.ticker} | {s.last_close:.2f} | {d120} | {d200} | {s.signal}"
-        )
-    return "\n".join(lines)
+        detail = _signal_detail(s)
+        counts[s.signal if detail else "error"] += 1
+        rows.append(f"- {s.holding.ticker} | {detail or '取数失败'}")
+    summary = (f"信号汇总:LUMP_SUM={counts['LUMP_SUM']},DCA={counts['DCA']},"
+               f"无信号={counts['NONE']},取数失败={counts['error']}")
+    return "\n".join([summary, "", "逐只明细(ticker | 现价 | 参考线、用途与偏离度 | 信号):", *rows])
 
 
 def write_intro(signals: list[Any], *, client: LLMClient, history=None) -> str | None:
