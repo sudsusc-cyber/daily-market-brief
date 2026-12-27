@@ -107,3 +107,35 @@ def test_only_verified_identical_same_day_report_can_resolve_a_failure(day_chang
     assert result.verification_audit[0]["rejected_indexes"] == {1: "translation_unavailable"}
     assert result.translation_failure_count == day_change
     assert bool(result.error) == bool(day_change)
+
+
+def test_rejected_translation_is_distinct_from_no_reply_across_two_windows():
+    bundle = _bundle(translated=False)
+    client = _model("1: 5", "▦ 1: Sam Altman 表示 GPU 有用，增长了30%。", None, "1: 5")
+    result = filter_one(bundle, client=client, max_items=1)
+    first, second = result.translation_issues
+    assert (first["window"], first["index"], first["kind"]) == (1, 1, "translation_rejected")
+    assert first["checks"] and "30%" not in str(first)
+    assert (second["window"], second["index"], second["kind"]) == (2, 1, "translation_missing")
+    assert result.translation_failure_count == 2
+
+
+def test_diagnostics_distinguish_publication_limit_from_missing_statement():
+    from src.processors.figure_filter import verification_outcomes
+
+    result = filter_one(_bundle(), client=_model("1: 5", None, None, "1: 5"), max_items=1)
+    assert verification_outcomes([result], [])[result.person]["publication"] == "not_selected"
+    assert verification_outcomes([result], [result])[result.person]["publication"] == "published"
+    assert result.translation_issues[0]["kind"] == "translation_missing"
+
+
+def test_quality_message_reports_verified_categories_without_double_counting():
+    from src.utils.quality_details import quality_details
+
+    counts = dict(translation_failures=3, translation_missing=1, translation_rejected=2,
+                  content_rejections=3, speaker_unverified=1, credit_unresolved=1)
+    details, = quality_details({"section_health": {"figures": counts}})
+    assert "未收到译文 1" in details and "译文未通过核验 2" in details
+    assert "翻译处理失败" not in details
+    assert "发言人归属未确认 1" in details and "正文署名未能分离 1" in details
+    assert "候选核验拒绝 1" in details

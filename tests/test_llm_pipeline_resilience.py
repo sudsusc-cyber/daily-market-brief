@@ -126,12 +126,13 @@ def test_company_news_retries_empty_output_without_thinking() -> None:
 
 
 def test_company_news_valid_silence_is_not_a_processing_failure() -> None:
-    client = _SequenceClient([_response("持仓今日无重要动态。")])
+    client = _SequenceClient([_response("持仓今日无重要动态。"), _response("0")])
 
     result = summarize_company_news([_company_bundle()], client=client)
 
     assert result is not None
     assert result.is_silence is True
+    assert len(client.calls) == 2
     assert result.summary_html == ""
 
 

@@ -54,10 +54,31 @@ def _speaker(person: str, person_en: str, binding: dict) -> str:
     return r"(?:" + "|".join(map(re.escape, names)) + r")(?![A-Za-z])"
 
 
-def _content(act: str, body: str, source: str) -> str:
+# Move the modal past an explicit addressee only at the start of a request.
+# Never search for an institution inside an object such as “加强政府监管”.
+_ADDRESSEE = re.compile(
+    r"(?:各国|各地|各级|各|联邦|中央|地方|当地|相关|有关|金融|行业|网络安全|技术|科技|监管|所有){0,2}"
+    r"(?:政府|部门|机构|专家|企业|公司|银行|平台|投资者|开发者|监管者|监管方|决策者|立法者|国会|公众|各方|大家|我们)"
+    r"(?=应|必须|需要|要|不要|不得|切勿|尽快|立即|提供|给予|帮助|支持|加|推|采取|协助|介入|参与|公布|公开|制定|出台|停止|降低|以|在|为|对|向)"
+)
+
+
+def _request(body: str) -> str:
+    addressee = _ADDRESSEE.match(body)
+    split = addressee.end() if addressee else 0
+    if body[split:].startswith(("应", "必须", "需要", "要", "请", "不要", "不得", "切勿")):
+        return body
+    if re.match(r"^(?:随着|如果|当|在|为)[^。；，]{1,40}，(?:应|需|必须)", body):
+        return body
+    return body[:split] + "应" + body[split:]
+
+
+def _content(act: str, body: str, source: str, version: int) -> str:
     # Keep the distinction between forecast, denial, commitment and fact.
     if act in ("呼吁", "敦促"):
-        if not body.startswith(("应", "必须", "需要", "要", "尽快", "请")):
+        if version >= 30:
+            body = _request(body)
+        elif not body.startswith(("应", "必须", "需要", "要", "尽快", "请")):
             body = "应" + body
     elif re.fullmatch(_ACTION, act):
         body = act + body
@@ -68,12 +89,18 @@ def _content(act: str, body: str, source: str) -> str:
     # A clause such as 'he added' carries no new content. Leave the actual
     # commitment, forecast or request outside the original, partial quotation.
     body = re.sub(r"([，。；])(?:他|她)?(?:并|又|还)?(?:补充道|补充说|强调称|表示(?!了)|指出|称(?!赞|为|作|号|之))[，：]?(?=[^。！？])", r"\1", body)
-    body = re.sub(r"([，。；])(?:他|她)?(?:并|又|还)?(?:呼吁|敦促)[，：]?(?!应|需|必须)", r"\1应", body)
+    if version >= 30:
+        body = re.sub(
+            r"([，。；])(?:他|她)?(?:并|又|还)?(?:呼吁|敦促)[，：]?([^，。；！？]+)",
+            lambda match: match[1] + _request(match[2]), body,
+        )
+    else:
+        body = re.sub(r"([，。；])(?:他|她)?(?:并|又|还)?(?:呼吁|敦促)[，：]?(?!应|需|必须)", r"\1应", body)
     body = re.sub(r"([，。；])(?:他|她)(?=承诺|决定|计划|否认)", r"\1", body)
     return body.strip()
 
 
-def _topic_statement(text: str, front: str, source: str) -> str:
+def _topic_statement(text: str, front: str, source: str, version: int) -> str:
     """Keep the subject of an answer, including amounts, without inventing a causal link."""
     # Parse the whole frame first. Otherwise the generic bridge swallows the
     # topic in 在谈及…时, or the short verb 谈及 leaves a dangling 时说.
@@ -86,7 +113,7 @@ def _topic_statement(text: str, front: str, source: str) -> str:
         body = match['body'].strip()
         if not subject or not body or body.startswith(('了', '过，', '的，')):
             return match[0]
-        statement = _content(match['act'], body, source)
+        statement = _content(match['act'], body, source, version)
         if subject in ('此事', '这一点', '这一问题', '该问题') or statement.startswith(subject):
             return statement
         return '关于' + subject + '，' + statement
@@ -97,7 +124,7 @@ def _topic_statement(text: str, front: str, source: str) -> str:
 
 
 def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | None = None,
-                _version: int = 29) -> str:
+                _version: int = 30) -> str:
     """Remove the signed speaker's frame. Never infer a different person's identity."""
     if not text or not person:
         return text
@@ -116,8 +143,21 @@ def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | 
     # used as evidence of identity, which is checked on the source separately.
     title = _CONTEXT + r"(?:该公司|该行|这家公司的?)?" + _ROLE + _BRIDGE
     front = "(?:" + front + "|" + title + ")"
+    if _version >= 30 and "问道" in text:
+        # A question needs its own attribution. A source may ask a different
+        # person's question and only then report the signed speaker's answer.
+        direct = name + r"\s*(?:asks?\b|asked\b|问道)"
+        lead = (r"^\s*['‘“\"][^?？]{1,260}[?？]['’”\"]\s*"
+                r"(?:(?:[\w.\-]+\s+){1,4}(?:CEO|CFO|chief executive)\s+)?"
+                + name + r"\s+(?:calls? for|urges?|warns?)\b")
+        if not source or re.search(direct + "|" + lead, source, re.I):
+            text = re.sub(
+                _LEAD + _CONTEXT + speaker + r"\s*问道\s*[，,：:]\s*"
+                r"(?P<question>[^。！？?；]{1,180})[？?。]",
+                lambda m: m["question"] + "？", text, flags=re.I,
+            )
     if _version >= 29:
-        text = _topic_statement(text, front, source)
+        text = _topic_statement(text, front, source, _version)
     who = r"(?:" + speaker + r"|[我他她其]|本人)"
     view = re.compile(_LEAD + _CONTEXT + r"(?:(?:在" + who + r"(?:看来|眼中)|据" + who
                       + r"(?:介绍|透露|所述)|依" + who + r"之见)[，,：:]\s*|"
@@ -132,13 +172,13 @@ def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | 
     # A short opening quotation and a call for action are separate statements.
     call = re.fullmatch(r"(?P<quote>“[^“”]+”)[:：]\s*" + speaker + r"(?:呼吁|敦促)(?P<ask>[^。！？]+)" + _END, text, re.I)
     if call:
-        return call["quote"] + "。" + _content("呼吁", call["ask"], source) + "。"
+        return call["quote"] + "。" + _content("呼吁", call["ask"], source, _version) + "。"
 
     def strip(match):
         body = match["body"].strip()
         if not body or (not match["sep"].strip() and body.startswith(("了", "着", "的", "过", "，", "：", "；"))):
             return match[0]
-        return _content(match["act"], body, source)
+        return _content(match["act"], body, source, _version)
 
     # Permit two consecutive layers such as “he added that, in his view”.
     for _ in range(2):
@@ -159,12 +199,19 @@ def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | 
 
 def unresolved_credit(body: str, person: str, *, person_en: str = "") -> bool:
     """Never publish an unresolved third-party attribution under this byline."""
+    if re.search(r"问道\s*[，,：:]", body):
+        return True
     if not body.strip() or re.search(r"时\s*[，,]?\s*" + _SAY + r"\s*[，,：:]", body):
         return True
     name = _speaker(person, person_en, {})
     # Unknown third parties cannot simply lose their names and become the
     # signed speaker. Reject the item when it still opens as a report.
     other = r"(?:[一-鿿·]{2,6}|[A-Z][a-z]+(?: [A-Z][a-z]+){1,2})"
+    # A residual appeal with a different subject is not a request from
+    # the byline. Do not reject the noun in “回应公众的呼吁”.
+    if re.search(r"(?:^|[，,。！？；])\s*" + _AFFILIATION + r"(?:" + other + r"|" + _ROLE
+                 + r")" + _BRIDGE + r"(?:呼吁|敦促)(?=[^书信，,。！？；])", body):
+        return True
     suspect = (r"(?:^|[。！？；])\s*(?:" + _CONTEXT + r"(?:" + _AFFILIATION
                + r"(?:" + name + r"|" + other + r")|" + _ANAPHOR + r")" + _BRIDGE + r")?"
                + r"(?:表示|告诉|警告|指出|写道|强调|透露|认为|声称|称[，：]|说[，：])(?!了|的|过|服|明|赞)")

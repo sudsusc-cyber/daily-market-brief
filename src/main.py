@@ -482,9 +482,15 @@ def main() -> int:
     logger.info("processors.news_summarizer")
     company_news_silence_note = None
     company_news_fallback_note = None
+    # Keep selection evidence separate from the optional, publishable summary.
+    company_selection = []
+    company_rejections = []
     company_source_failures = sum(1 for bundle in cn_bundles if bundle.error)
     if any(bundle.items for bundle in cn_bundles):
-        company_news_summary = news_summarizer.summarize(cn_bundles, client=llm, history=editorial_history)
+        company_news_summary = news_summarizer.summarize(
+            cn_bundles, client=llm, history=editorial_history, selection_audit=company_selection,
+        )
+        company_rejections = getattr(company_news_summary, "content_rejections", [])
         if not edition_review.accept("company", company_news_summary):
             company_news_summary = None
         if company_news_summary is not None and getattr(company_news_summary, "is_silence", False):
@@ -570,15 +576,17 @@ def main() -> int:
         else:
             figure_silence_note = "本期没有可核实且值得刊载的新发言。"
     else:
-        if figure_failures:
-            _record_quality_alert(
-                f"关键发言部分降级：{len(figure_failures)} 位人物存在来源、筛选或核验缺口，"
-                "已展示其余有效内容。"
-            )
         # 版面限流:质量评分后最多展示 3 位人物
         figure_summaries = figure_filter.select_voice_summaries(figure_summaries)
         # 跨人物统一编号 [1] [2] ...,章节底部一次列出所有来源
         figure_footnotes = figure_filter.assign_footnotes(figure_summaries)
+
+    figure_outcomes = figure_filter.verification_outcomes(figure_results, figure_summaries)
+    if figure_summaries and figure_failures:
+        retained = sum(row["publication"] == "published" for row in figure_outcomes.values())
+        _record_quality_alert(
+            f"关键发言有 {len(figure_outcomes)} 位人物存在候选或来源异常，其中 {retained} 位仍有发言刊出。"
+        )
 
     logger.info("processors.sentiment_judge")
     sentiment_verdict = sentiment_judge.judge(sentiment_bundle, client=llm)
@@ -763,15 +771,16 @@ def main() -> int:
             for bundle in [*cn_bundles, *macro_bundles, *fig_bundles, *frontier_labs_bundles]
             for item in bundle.items if getattr(item, "context_diagnostic", "")
         ][:20], "company": {
-            "content_rejections": getattr(company_news_summary, "content_rejections", []),
-            "selection": getattr(company_news_summary, "selection_audit", []),
+            "content_rejections": company_rejections,
+            "selection": company_selection,
         }, "macro_selection": getattr(macro_news_summary, "selection_audit", []), "frontier": {
             "source_failures": frontier_report.source_failures,
             "processing_failures": frontier_report.processing_failures,
             "content_rejections": frontier_report.content_rejections,
             "selection": frontier_report.selection_audit,
             "merged_into_macro": sorted(frontier_merged_urls),
-        }, "figures": {summary.person: summary.content_rejections for summary in figure_results
+        }, "figure_outcomes": figure_outcomes,
+        "figures": {summary.person: summary.content_rejections for summary in figure_results
                         if summary.content_rejections},
                         "figure_verification": {summary.person: summary.verification_audit
                                                 for summary in figure_results if summary.verification_audit},
@@ -782,7 +791,7 @@ def main() -> int:
         expected_metrics=sentiment.METRIC_NAMES,
         section_health={
             "company": {"source_failures": company_source_failures,
-                        "content_rejections": len(getattr(company_news_summary, "content_rejections", [])),
+                        "content_rejections": len(company_rejections),
                         "processing_failures": int(bool(getattr(company_news_summary, "error", None))
                                                    or bool(company_news_fallback_note and any(b.items for b in cn_bundles))),
                         "fallback": bool(company_news_fallback_note), "silence": bool(company_news_silence_note)},
@@ -795,6 +804,14 @@ def main() -> int:
                         "processing_failures": sum(bool(s.processing_error) for s in figure_results),
                         "content_rejections": sum(len(s.content_rejections) - s.translation_failure_count for s in figure_results),
                         "translation_failures": sum(s.translation_failure_count for s in figure_results),
+                        "translation_rejected": sum(issue["kind"] == "translation_rejected"
+                                                    for s in figure_results for issue in s.translation_issues),
+                        "translation_missing": sum(issue["kind"] == "translation_missing"
+                                                   for s in figure_results for issue in s.translation_issues),
+                        "speaker_unverified": sum(r.endswith("reason=speaker_identity_unverified")
+                                                  for s in figure_results for r in s.content_rejections),
+                        "credit_unresolved": sum(r.endswith("reason=unresolved_speaker_credit")
+                                                 for s in figure_results for r in s.content_rejections),
                         "fallback": bool(figure_fallback_note),
                         "silence": not figure_summaries and not figure_failures},
             "frontier": frontier_report.health(),

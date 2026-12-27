@@ -19,7 +19,7 @@ from src.valuation.models import ValuationDisplay
 
 
 @pytest.mark.parametrize("exhausted,scenario", [
-    (False, "normal"), (False, "preview"), (True, "normal"), (False, "failed_delivery"),
+    (False, "company_silent"), (False, "normal"), (False, "preview"), (True, "normal"), (False, "failed_delivery"),
     (False, "partial_delivery"), (False, "thesis_publication"), (False, "valuation_timeout"),
     (False, "qqqm_retry"), (False, "qqqm_retry_fail"), (False, "qqqm_retry_timeout"),
     (False, "frontier_silent"), (False, "frontier_source"), (False, "frontier_rejected"),
@@ -97,6 +97,8 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
             "MSFT": ValuationDisplay("MSFT", "not_due", 650, value_label="公允价值",
                 financial_as_of="2026-09-04", verified_at=now.isoformat())})
     item = company_news.NewsItem("Microsoft source never published", now, "https://example.com/msft", "Source")
+    if scenario == "company_silent":
+        item.title = "微软计划投资100亿美元建设云基础设施。"
     pending = {company_news._content_hash("MSFT", item): now.isoformat()}
     monkeypatch.setattr(main.company_news, "fetch_all", lambda *a, **k:
         ([company_news.CompanyNewsBundle(HOLDINGS[0], [item])], pending))
@@ -162,7 +164,10 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
         fuel.side_effect = fuel_timeout
     monkeypatch.setattr(main.sentiment, "fetch_all", lambda *a, **k: main.sentiment.SentimentBundle([], now))
     monkeypatch.setattr(main, "_translate_all_bundles", lambda **_: None)
-    monkeypatch.setattr(main.news_summarizer, "summarize", lambda *a, **k: None)
+    if scenario == "company_silent":
+        llm.chat.return_value = SimpleNamespace(text="0", error=None)
+    else:
+        monkeypatch.setattr(main.news_summarizer, "summarize", lambda *a, **k: None)
     monkeypatch.setattr(main.news_summarizer, "generate_silence_note", lambda **_: None)
     monkeypatch.setattr(main.macro_filter, "generate_silence_note", lambda **_: None)
     if not scenario.startswith("figure_"):
@@ -217,7 +222,17 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
     if scenario == "intro_success":
         history_rows = json.loads((tmp_path / "published_editorial.json").read_text())
         assert any(r["section"] == "holdings_intro" and r["text"] == intro for r in history_rows)
-    if not exhausted and not publication_scenario:
+    if scenario == "company_silent":
+        assert health["company"]["silence"] and not health["company"]["processing_failures"]
+        selection = manifest["content"]["diagnostics"]["company"]["selection"]
+        window, = [r for r in selection if r["phase"] == "candidate_window"]
+        assert window["candidates"][0]["title"] == item.title
+        assert [r["status"] for r in selection if r["phase"] in ("source_ranking", "company_recheck")] == [
+            "silent", "silent",
+        ]
+        assert item.title not in sent[0]["html_body"]
+        assert "本期没有符合刊发条件的持仓动态" in sent[0]["html_body"]
+    elif not exhausted and not publication_scenario:
         assert health["company"]["processing_failures"] == 1
     if exhausted:
         assert health["collection"]["timeout_count"] > 0
@@ -285,6 +300,10 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
             assert audit[0]["candidates"][0]["title"]
             if scenario in {"figure_partial", "figure_rejected"}:
                 assert audit[0]["rejected_indexes"]
+                outcome = manifest["content"]["diagnostics"]["figure_outcomes"]["黄仁勋"]
+                assert outcome["publication"] == ("published" if scenario == "figure_partial" else "no_eligible_statement")
+                assert outcome["translation_issues"][0]["kind"] == "translation_missing"
+                assert figures_health["translation_missing"] == 1 and not figures_health["translation_rejected"]
             # Internal source diagnostics must not leak into the email body.
             assert "translation_recovery" not in body and "rejected_indexes" not in body
         if scenario == "figure_partial":

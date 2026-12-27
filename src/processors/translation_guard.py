@@ -11,6 +11,7 @@ import re
 import unicodedata
 from collections import Counter
 from decimal import Decimal
+from functools import cache
 
 from src.processors.event_semantics import (
     EVENTS as _EVENTS,
@@ -254,6 +255,27 @@ _EN_ROLE = re.compile(r"^(?:a|an|the) (" + "|".join(_SPEAKER_ROLES) + r") (?:say
 _ZH_ROLE = re.compile(r"^(?:一名|一位|该)?(" + "|".join(dict.fromkeys(_SPEAKER_ROLES.values())) + r")\s*(?:称|表示|说)")
 
 
+@cache
+def _reported_name() -> re.Pattern:
+    # Bind only registered names at a grammatical boundary. A surname inside
+    # another person's name, or an object mentioned in a quote, is not a credit.
+    from src.collectors.figures import FIGURES
+    from src.processors.translation_names import FULL_IDENTITIES
+
+    names = set(FULL_IDENTITIES) | {label.casefold() for label, _, _, _ in FIGURES}
+    byline = "|".join(map(re.escape, sorted(names)))
+    quote = r'(?:“[^”]+”|‘[^’]+’|"[^"]+"|\x27[^\x27]+\x27)(?:\s*[:,])?\s*'
+    # Try a leading byline first. A plain comma can introduce a trailing
+    # credit only if no further claim follows it.
+    return re.compile(
+        rf"^(?:{quote}|(?P<tail>[^,，:：。!?]+[,，]\s*)|[^,，:：。!?]+。\s*)??(?P<speaker>{byline})"
+        r"(?:\s+(?:says?|said|warns?|warned|notes?|noted|writes?|wrote|adds?|added|states?|stated)\b"
+        r"|\s*(?:称(?!赞|为|作)|表示|说(?!服|明|法)|警告|指出|写道|补充道|强调))"
+        r"(?(tail)(?=\s*(?:[-–—|]|[。.]?$)))",
+        re.I,
+    )
+
+
 def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
     # Keep an unnamed witness distinct from an identified witness or a different role.
     match = _EN_ROLE.match(text) or _ZH_ROLE.match(text)
@@ -279,7 +301,11 @@ def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
                             if any(alias.casefold() == issuer.casefold() for alias in aliases)), None)
             if full and company:
                 return [company, "CEO", "full:" + full, *_entity_order(text[executive.end():])]
-    patterns = [r"[，,]\s*(?P<speaker>" + name + r")\s*(?:称|表示|说)(?=\s*(?:[-–—|]|[。.]?$))",
+    # A heading can put a quote before the speaker and more of the claim
+    # afterwards. Compare both pieces in their original order, without moving
+    # or dropping a single entity inside the claim.
+    patterns = [_reported_name(),
+                r"[，,]\s*(?P<speaker>" + name + r")\s*(?:称|表示|说)(?=\s*(?:[-–—|]|[。.]?$))",
                 r",\s*(?P<speaker>" + name + r")\s+(?i:says|said)\b(?=\s*(?:[-–—|]|[。.]?$))",
                 r"^(?P<speaker>" + name + r")\s+(?i:says|said)\s+",
                 # "calls it '…'" introduces an assessment, unlike "calls for" or "calls it off".
@@ -293,8 +319,8 @@ def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
             from src.collectors.figures import _FINNHUB_FALLBACK_ALIASES
 
             raw_name = match['speaker'].strip()
+            claim = text[:match.start("speaker")] + ' ' + text[match.end():]
             if formal_names and raw_name.casefold() in FULL_IDENTITIES:
-                claim = text[:match.start()] + text[match.end():]
                 return ["full:" + FULL_IDENTITIES[raw_name.casefold()], *_entity_order(claim)]
             # Full names must match a registered full alias, not just a surname.
             # This prevents Alex Altman from becoming Sam Altman.
@@ -306,9 +332,7 @@ def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
                 organizations = [entity for entity in _entity_order(raw_name)
                                  if not any(alias.casefold() in person_aliases for alias in _ENTITIES[entity])]
                 identity = organizations[0] if len(organizations) == 1 else raw_name.casefold()
-            speaker = [identity]
-            claim = text[:match.start()] + text[match.end():]
-            return ['speaker:' + '/'.join(speaker), *_entity_order(claim)]
+            return ['speaker:' + identity, *_entity_order(claim)]
     return _entity_order(text)
 
 
@@ -605,6 +629,12 @@ def translation_errors(original: str, translated: str) -> list[str]:
     translated = strip_source_prefix(unicodedata.normalize('NFKC', translated))
     language_ok = chinese_prose(translated)
     errors = attribution_errors(original, translated)
+    # A request can follow a quotation as a separate action by the speaker.
+    # Translating only the quote loses the request, even if every name matches.
+    if (re.search(r"\b(?:as|and|while) (?:he|she|they) (?:also )?call(?:s|ed)? for\b", original, re.I)
+            and _reported_name().search(original)
+            and not re.search(r"呼吁|敦促|主张|要求|倡议|请求|恳请|求助|寻求|希望|提议", translated)):
+        errors.append("advocacy")
     translated = _rental_terms(original, translated, errors)
     translated = _credit_access(original, translated, errors)
     # Release of people is not a product launch. Preserve the rest of the clause,

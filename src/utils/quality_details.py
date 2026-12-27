@@ -36,15 +36,26 @@ def quality_details(report: dict) -> list[str]:
             )
     for section, health in report.get("section_health", {}).items():
         issues = []
+        # Partial breakdowns and older archives still carry the original totals.
+        counts = dict(health)
+        for total, parts in (
+            ("translation_failures", ("translation_missing", "translation_rejected")),
+            ("content_rejections", ("speaker_unverified", "credit_unresolved")),
+        ):
+            counts[total] = max(0, health.get(total, 0) - sum(health.get(part, 0) for part in parts))
         for key, label in [
             ("source_failures", "来源失败"),
             ("processing_failures", "加工失败"),
             ("content_rejections", "候选核验拒绝"),
+            ("speaker_unverified", "发言人归属未确认"),
+            ("credit_unresolved", "正文署名未能分离"),
+            ("translation_missing", "未收到译文"),
+            ("translation_rejected", "译文未通过核验"),
             ("translation_failures", "翻译处理失败"),
             ("timeout_count", "超时"),
         ]:
-            if health.get(key):
-                issues.append(f"{label} {health[key]}")
+            if counts.get(key):
+                issues.append(f"{label} {counts[key]}")
         if health.get("fallback"):
             issues.append("已使用备用说明" if section == "sentiment" else "已降级处理")
         if issues:

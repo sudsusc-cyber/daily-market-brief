@@ -66,13 +66,13 @@ def test_model_order_does_not_decide_macro_grouping_or_prose():
     assert EditionReview().accept("macro", result)
 
 
-@pytest.mark.parametrize(("summarize", "make"), [
-    (macro_filter.summarize, financial), (news_summarizer.summarize, companies),
+@pytest.mark.parametrize(("summarize", "make", "votes"), [
+    (macro_filter.summarize, financial, 1), (news_summarizer.summarize, companies, 3),
 ])
-def test_no_pick_is_distinct_from_provider_failure(summarize, make):
-    quiet = replies("0")
+def test_no_pick_is_distinct_from_provider_failure(summarize, make, votes):
+    quiet = replies(*(["0"] * votes))
     result = summarize(make(), client=quiet)
-    assert quiet.chat.call_count == 1 and result.is_silence and not result.footnotes
+    assert quiet.chat.call_count == votes and result.is_silence and not result.footnotes
     assert summarize(make(), client=replies(None, None)) is None
 
 
