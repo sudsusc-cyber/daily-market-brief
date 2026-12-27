@@ -52,19 +52,19 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-{# 移动端按 640px 正文 + 左右各 16px 页边距的桌面画布整体缩放；不做窄屏重排。 #}
-<meta name="viewport" content="width=672" />
+{# 原版移动端按 640px 正文 + 左右各 16px 页边距的桌面画布整体缩放；不做窄屏重排。 #}
+{% block viewport %}<meta name="viewport" content="width=672" />{% endblock %}
 <meta name="x-apple-disable-message-reformatting" />
 <meta name="color-scheme" content="light" />
 <meta name="supported-color-schemes" content="light" />
 <title>朝闻录 · {{ year_cn }}年 · {{ month_cn }}月{{ day_cn }}日</title>
-<style type="text/css">
+{% block thermometer_styles %}<style type="text/css">
   /* 邮件客户端安全降级：基础样式始终是完整胶囊；支持裁切的移动端/WebView
      再启用透明玻璃尖角。忽略 @supports 的客户端仍得到不溢出的完整色带。 */
   @supports ((clip-path:polygon(0 0,100% 50%,0 100%)) or (-webkit-clip-path:polygon(0 0,100% 50%,0 100%))) {
     .sentiment-glass-tube { border-radius:999px 0 0 999px !important; }
   }
-</style>
+</style>{% endblock %}
 <!--[if mso]>
 <style type="text/css">
   table,td,div,h1,h2,p { font-family: Cambria, Georgia, serif !important; }
@@ -76,7 +76,7 @@
 
 {# 收件箱预览文字(preheader),不可见 #}
 <div style="display:none; max-height:0; max-width:0; overflow:hidden; opacity:0; mso-hide:all; font-size:1px; line-height:1px; color:{{ color_paper }};">
-  {{ year_cn }}年 · {{ month_cn }}月{{ day_cn }}日 · 持仓信号摘录 · 本期编制于北京时间 {{ generated_at.strftime('%H:%M') }}
+{% block inbox %}  {{ year_cn }}年 · {{ month_cn }}月{{ day_cn }}日 · 持仓信号摘录 · 本期编制于北京时间 {{ generated_at.strftime('%H:%M') }}{% endblock %}
 </div>
 <div style="display:none; max-height:0; max-width:0; overflow:hidden; opacity:0; mso-hide:all; font-size:1px; line-height:1px; color:{{ color_paper }};">
   &#847;&zwnj;&nbsp;&#8199;&#65279;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;&#847;
@@ -84,14 +84,14 @@
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ color_paper }};">
   <tr>
-    <td class="email-shell" align="center" style="padding:{% if header_image_url %}16px{% else %}48px{% endif %} 16px 56px 16px;">
+    <td class="email-shell" align="center" style="padding:{% if journal %}0 0 40px{% else %}{% if header_image_url %}16px{% else %}48px{% endif %} 16px 56px 16px{% endif %};">
 
-      {# 所有客户端共用同一张 640px 桌面画布。移动端通过 672px viewport
+      {# 原版客户端共用同一张 640px 桌面画布。移动端通过 672px viewport
          将正文与左右页边距整体缩放，保留桌面端的栏宽、字号比例和章节位置。 #}
       <!--[if mso]>
       <table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0"><tr><td>
       <![endif]-->
-      <table class="email-container" data-email-layout="fixed-desktop" role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ color_paper }}; width:640px; min-width:640px; max-width:640px; font-family:{{ serif_body }}; {{ numeric_features }}">
+      <table class="email-container" data-email-layout="{{ 'journal-v2' if journal else 'fixed-desktop' }}" role="presentation" width="{{ '100%' if journal else '640' }}" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ color_paper }}; {% if journal %}width:100%;{% else %}width:640px; min-width:640px;{% endif %} max-width:640px; font-family:{{ serif_body }}; {{ numeric_features }}">
 
         {# ──────────────────────────  刊头图  ─────────────────────────── #}
         {%- if header_image_url %}
@@ -100,14 +100,14 @@
             <img src="{{ header_image_url }}"
                  width="640"
                  alt="刊头图"
-                 style="display:block; width:640px; min-width:640px; max-width:640px; height:auto; border:0; line-height:0; -ms-interpolation-mode:bicubic;" />
+                 style="display:block; {% if journal %}width:100%;{% else %}width:640px; min-width:640px;{% endif %} max-width:640px; height:auto; border:0; line-height:0; -ms-interpolation-mode:bicubic;" />
           </td>
         </tr>
         {%- endif %}
 
         {# ─────────────────────────  MASTHEAD  ───────────────────────── #}
         <tr>
-          <td align="center" style="padding:{% if header_image_url %}28px{% else %}0{% endif %} 24px 4px 24px; font-family:{{ serif_display }}; color:{{ color_ink }}; text-align:center;">
+          <td {% if journal %}class="masthead" {% endif %}align="center" style="padding:{% if header_image_url or journal %}28px{% else %}0{% endif %} 24px 4px 24px; font-family:{{ serif_display }}; color:{{ color_ink }}; text-align:center;">
             {# QQ 邮箱网页版兼容性:把每个文字块用 <table align="center"> 包装 — HTML
                表格 align 属性是邮件客户端最兼容的居中方式,优于 inline-block + CSS。 #}
             {# text-indent = letter-spacing/2:抵消 QQ 邮箱网页版"尾部 letter-spacing 不参与
@@ -119,6 +119,7 @@
           </td>
         </tr>
 
+        {% block opening %}
         {# 装饰性分隔(章节起始) #}
         <tr>
           <td align="center" style="padding:36px 24px 36px 24px; text-align:center;">
@@ -163,6 +164,7 @@
            不能设置 590px 硬宽度：iOS QQ 邮箱会据此把整封邮件缩成桌面比例。
            百分比列宽按旧版 170/88/104/104/124 的比例换算，桌面观感不变；
            table-layout:fixed 防止 Android QQ 把 ticker 列挤成单字符宽。 #}
+        {% block holdings_detail %}
         <tr>
           <td class="holdings-wrap" style="padding:8px 24px 8px 24px;">
             {%- set show_valuations = false -%}
@@ -323,6 +325,7 @@
             </table>
           </td>
         </tr>
+        {% endblock %}
         {% endif %}
 
         {# ─────────────────────────  情绪温度计  ───────────────────────── #}
@@ -415,14 +418,15 @@
           </td>
         </tr>
         {% endif %}
+        {% block indicators %}
         <tr>
-          <td style="padding:14px 24px 0 24px;">
+          <td {% if journal %}class="journal-metrics" {% endif %}style="padding:14px 24px 0 24px;">
             <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; font-family:{{ serif_body }}; color:{{ color_ink }};">
               <thead>
                 <tr>
                   <th align="left"  style="padding:12px 0 8px 0;  font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">指&nbsp;标</th>
                   <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">当&nbsp;前</th>
-                  <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};"><span>上&nbsp;</span><span style="letter-spacing:0;">期</span></th>
+                  <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">{% if journal %}前&nbsp;值{% else %}<span>上&nbsp;</span><span style="letter-spacing:0;">期</span>{% endif %}</th>
                   <th align="right" style="padding:12px 0 8px 16px; font-size:9.5px; font-weight:500; letter-spacing:0.32em; text-transform:uppercase; color:{{ color_muted }}; border-top:1px solid {{ color_ink }}; border-bottom:1px solid {{ color_ink }};">变&nbsp;化</th>
                 </tr>
               </thead>
@@ -447,14 +451,17 @@
               </tbody>
             </table>
             <div style="margin-top:14px; font-family:{{ serif_body }}; font-size:10.5px; color:{{ color_muted }}; line-height:1.7; letter-spacing:0.02em;">
-              “上期”取来源提供的上一条可比观测，并非统一为前一交易日；FRED 信用利差有发布滞后。沿用值单独标注真实日期。
+              {% if journal %}“前值”取各来源上一条可比观测{% else %}“上期”取来源提供的上一条可比观测{% endif %}，并非统一为前一交易日；FRED 信用利差有发布滞后。沿用值单独标注真实日期。
             </div>
           </td>
         </tr>
+        {% endblock %}
         {% endif %}
+        {% endblock %}
 
         {# ─────────────────────────  昨日动态  ───────────────────────── #}
         {% if company_news_summary or company_news_silence_note or company_news_fallback_note %}
+        {% block companies_heading %}
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">昨日动态</div>
@@ -462,6 +469,7 @@
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
+        {% endblock %}
         {% if company_news_fallback_note %}
         {# 个股加工/数据源失败:不展示未经筛选的原始新闻列表 #}
         <tr>
@@ -539,6 +547,7 @@
 
         {# ─────────────────────────  关键发言  ───────────────────────── #}
         {% if figures %}
+        {% block voices_heading %}
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">关键发言</div>
@@ -546,6 +555,7 @@
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
+        {% endblock %}
         {% if not figure_summaries and figure_fallback_note %}
         <tr>
           <td style="padding:24px 24px 0 24px;">
@@ -607,6 +617,7 @@
 
         {# ─────────────────────────  宏观视野  ───────────────────────── #}
         {% if macro_news_summary or macro_news_silence_note or macro_news_fallback_note %}
+        {% block macro_heading %}
         <tr>
           <td style="padding:48px 24px 0 24px;">
             <div style="font-family:{{ serif_display }}; font-size:18px; font-weight:600; color:{{ color_ink }}; letter-spacing:0.4em; line-height:1.2; margin:0; padding:0;">宏观视野</div>
@@ -614,6 +625,7 @@
             <div style="border-top:1px solid {{ color_rule }}; margin-top:24px;"></div>
           </td>
         </tr>
+        {% endblock %}
         {% if macro_news_fallback_note %}
         {# 宏观加工/数据源失败:质量门槛优先，不展示未加工 RSS 标题 #}
         <tr>
@@ -656,7 +668,7 @@
         {% endif %}
         {% endif %}{# end quality fallback / silence / summary #}
         {% endif %}{# end macro_news outer #}
-
+{% block appendix %}{% endblock %}
         {# 装饰性结尾 #}
         <tr>
           <td align="center" style="padding:56px 24px 24px 24px;">

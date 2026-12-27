@@ -1,0 +1,146 @@
+{% extends "email.html.j2" %}
+{# 沿用原刊的刊头、正文、脚注和明细，只改阅读顺序及首屏。 #}
+{% set sans = "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'PingFang SC','Microsoft YaHei',sans-serif"|safe %}
+{% set muted = "#726B62" %}
+{% block viewport %}<meta name="viewport" content="width=device-width,initial-scale=1" />{% endblock %}
+{% block inbox %}{{ journal.preheader }}{% endblock %}
+{% block thermometer_styles %}
+<style type="text/css">
+  @supports (background-image:radial-gradient(circle at clamp(7px,50%,calc(100% - 7px)) 50%,red,blue)) {
+    .journal-rail td {border-color:transparent!important}
+  }
+  .email-container a.source-link {color:#47667D!important}
+  .email-container table {font-variant-numeric:tabular-nums}
+  .holdings-table thead th {border-top:0!important}
+  @media only screen and (max-width:540px) {
+    .email-container .masthead {padding-top:18px!important;padding-bottom:0!important}
+    .masthead table:first-child {margin-bottom:8px!important}
+    .masthead table:nth-child(2) td {font-size:34px!important}
+    .masthead table:nth-child(3) {margin:12px auto 10px!important}
+    .email-container>tbody>tr>td[style*="24px"] {padding-left:16px!important;padding-right:16px!important}
+    .holding-logo-cell,.holding-name,.holding-defensive-label {display:none!important}
+    .holdings-table col:nth-child(1) {width:20%!important}
+    .holdings-table col:nth-child(2) {width:19%!important}
+    .holdings-table col:nth-child(3) {width:40%!important}
+    .holdings-table td,.holdings-table th {padding-left:0!important;padding-right:0!important;letter-spacing:0!important}
+    .holdings-table .holding-price,.holdings-table .holding-ticker {font-size:13px!important}
+    .holding-signal-badge {font-size:8px!important;letter-spacing:0!important;padding:4px 2px!important}
+    .holding-average-main {font-size:11px!important}
+    .holding-average-delta {font-size:10px!important}
+    .journal-metrics td,.journal-metrics th {padding-left:0!important;font-size:12px!important}
+    .journal-metrics td div {font-size:12px!important}
+  }
+</style>
+{% endblock %}
+
+{% macro title(cn, en) %}
+<tr><td style="padding:28px 24px 0">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse">
+    <tr><td style="padding-bottom:11px;font-size:18px;letter-spacing:0.17em;font-weight:600;color:{{ color_ink }};line-height:1.55;border-bottom:1px solid #CFC7B8">{{ cn }}</td>
+    <td align="right" style="padding-bottom:11px;font-family:{{ sans }};font-size:10px;font-weight:500;letter-spacing:0.13em;color:{{ muted }};text-transform:uppercase;border-bottom:1px solid #CFC7B8">{{ en }}</td></tr>
+  </table>
+</td></tr>
+{% endmacro %}
+{% block companies_heading %}{{ title('昨日动态', 'Companies') }}{% endblock %}
+{% block macro_heading %}{{ title('宏观视野', 'Macro') }}{% endblock %}
+{% block voices_heading %}{{ title('关键发言', 'Voices') }}{% endblock %}
+
+{# 指针使用百分比表格分列。禁用渐变时保留刻线、数字与档位。 #}
+{% macro pin(position, color, height) %}
+<table role="presentation" aria-hidden="true" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;table-layout:fixed">
+  <tr>
+    {% if position > 0 %}<td width="{{ position }}%" style="height:{{ height }}px;font-size:0;line-height:0;border-right:2px solid {{ color }}">&nbsp;</td>{% endif %}
+    {% if position < 100 %}<td style="height:{{ height }}px;font-size:0;line-height:0;{% if position == 0 %}border-left:2px solid {{ color }}{% endif %}">&nbsp;</td>{% endif %}
+  </tr>
+</table>
+{% endmacro %}
+
+{% macro mood(g) %}
+{{ title('情绪温度计','Market Mood') }}
+<tr><td style="padding:16px 24px 0;color:{{ color_ink }};font-family:{{ sans }}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    <tr>
+      <td valign="bottom" style="white-space:nowrap;font-size:40px;line-height:1.1;font-weight:600;letter-spacing:-0.04em">{{ g.score_display }}<span style="font-size:17px;letter-spacing:0;font-weight:500;color:{{ g.active_color }};padding-left:10px">{{ g.label }}</span></td>
+      {% if journal.previous is defined %}
+      <td valign="bottom" align="right" style="font-size:13px;line-height:1.55;color:{{ muted }}">
+        <div style="font-size:16px;font-weight:500;color:#393733">{{ journal.change }}{% if journal.change != '持平' %} 分{% endif %}</div>
+        <span style="padding-left:6px;border-left:2px solid #736858">上期 {{ journal.previous_label }} · {{ journal.previous }}</span>
+      </td>
+      {% else %}
+      <td valign="bottom" align="right" style="padding-bottom:4px;font-size:13px;color:{{ muted }}">满分 100</td>
+      {% endif %}
+    </tr>
+  </table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px">
+    <tr><td class="journal-rail" data-journal-score="{{ g.score }}" bgcolor="{{ g.active_color }}" style="background-color:{{ g.active_color }};background-image:radial-gradient(circle at clamp(7px,{{ g.score }}%,calc(100% - 7px)) 50%,#FFFFFF 0,#FFFFFF 4.6px,rgba(53,38,25,.24) 5.4px,transparent 7px),linear-gradient(90deg,#48657C 0%,#7397A5 25%,#B1B9AC 40%,#D7C9A5 50%,#D8A571 60%,#C5694C 75%,#882D3E 100%);border-radius:12px;line-height:0;font-size:0">
+      {{ pin(g.score,'#FFFFFF',14) }}
+    </td></tr>
+    {% if journal.previous is defined %}
+    <tr><td data-journal-previous="{{ journal.previous }}" style="padding-top:2px">{{ pin(journal.previous,'#736858',6) }}</td></tr>
+    {% endif %}
+  </table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;margin-top:6px">
+    <tr>{% for seg in g.segments %}
+      <td width="{{ seg.width }}%" align="{{ 'left' if loop.first else 'right' if loop.last else 'center' }}" style="font-size:11px;line-height:1.6;white-space:nowrap;color:{{ '#272521' if seg.label == g.label else muted }};font-weight:{{ 600 if seg.label == g.label else 400 }}">{{ seg.label }}</td>
+    {% endfor %}</tr>
+  </table>
+  {% if g.coverage and g.coverage.valid_metrics is defined and g.coverage.valid_metrics != g.coverage.total_metrics %}
+  <div style="margin-top:10px;color:{{ muted }};font-size:12px">本期评分采用 {{ g.coverage.total_metrics }} 项中的 {{ g.coverage.valid_metrics }} 项指标。</div>
+  {% endif %}
+</td></tr>
+{% endmacro %}
+
+{# 比例条分左右两半，零点固定，所有标的共用同一量程。 #}
+{% macro half(left, width) %}
+<td width="50%" style="height:18px;{% if left %}border-right:1px solid #958B7D;{% endif %}font-size:0;line-height:0">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-radius:{{ '5px 0 0 5px' if left else '0 5px 5px 0' }};background-color:#E7E1D6;table-layout:fixed">
+    <tr>
+    {% if width > 0 %}
+      {% if left and width < 100 %}<td style="height:7px">&nbsp;</td>{% endif %}
+      <td width="{{ width }}%" style="height:7px;background-color:{{ '#8E3743' if left else '#527681' }};border-radius:{{ '5px 0 0 5px' if left else '0 5px 5px 0' }}">&nbsp;</td>
+      {% if not left and width < 100 %}<td style="height:7px">&nbsp;</td>{% endif %}
+    {% else %}<td style="height:7px">&nbsp;</td>{% endif %}
+    </tr>
+  </table>
+</td>
+{% endmacro %}
+
+{% macro positions() %}
+{{ title('持仓信号','Position Signals') }}
+<tr><td style="padding:16px 24px 0">
+  <div style="font-size:16px;line-height:1.8;color:{{ color_ink }}">{{ journal.summary }}</div>
+  {% if journal.rows %}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px;font-family:{{ sans }};table-layout:fixed">
+    <tr><td width="86"></td><td>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="color:{{ muted }};font-size:11px;table-layout:fixed">
+        <tr><td width="42%">−{{ journal.scale }}%</td><td align="center">0</td><td width="42%" align="right">+{{ journal.scale }}%</td></tr>
+      </table>
+    </td><td width="68"></td></tr>
+    {% for row in journal.rows %}
+    {% set width = (row.pct | abs * 100 / journal.scale) | round(3) %}
+    <tr data-distance="{{ row.ticker }}">
+      <td style="padding:7px 0;font-size:15px;font-weight:600;line-height:1.4;color:{{ color_ink }}">{{ row.ticker }}
+        <div style="font-size:11px;line-height:1.6;color:{{ muted }};font-weight:400">{{ row.period }} · {{ row.kind }}</div>
+      </td>
+      <td><table role="presentation" aria-hidden="true" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;border-collapse:collapse">
+        <tr>{{ half(true,width if row.pct < 0 else 0) }}{{ half(false,width if row.pct > 0 else 0) }}</tr>
+      </table></td>
+      <td align="right" style="font-size:16px;white-space:nowrap;font-weight:500;color:{{ '#82323E' if row.pct <= 0 else '#456571' }}">{% if 0 < row.pct | abs < 0.05 %}{{ '+' if row.pct > 0 else '−' }}&lt;0.05%{% else %}{{ '%+.1f%%' | format(row.pct) if row.pct else '0.0%' }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <div style="font-size:12px;color:{{ muted }};line-height:1.7;margin-top:6px">以各自触发线为零点，左低右高。</div>
+  {% endif %}
+</td></tr>
+{% endmacro %}
+
+{% block opening %}
+  {% if sentiment_gauge %}{{ mood(sentiment_gauge) }}{% endif %}
+  {% if signals %}{{ positions() }}{% endif %}
+{% endblock %}
+{% block appendix %}
+  {% if signals %}{{ title('持仓明细','Holdings') }}{{ self.holdings_detail() }}{% endif %}
+  {% if sentiment and sentiment.metrics %}
+    {{ title('情绪指标','Indicators') }}{{ self.indicators() }}
+  {% endif %}
+{% endblock %}

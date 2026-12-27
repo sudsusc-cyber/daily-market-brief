@@ -37,6 +37,8 @@ jobs:
     timeout-minutes: 20
     env:
       FORCE_SEND:       ${{ github.event.inputs.force_send || 'false' }}
+      # 仅 v2 启用新版，删除变量或改为 classic 即恢复原版。
+      JOURNAL_EDITION:  ${{ vars.JOURNAL_EDITION || 'classic' }}
       PYTHONPATH:       .
       GH_REPO:            ${{ github.repository }}
       GH_RUN_ATTEMPT:     ${{ github.run_attempt }}
@@ -81,6 +83,7 @@ jobs:
       #   - state/subject_cache.json      (主题日内幂等缓存)
       #   - state/subject_generation.log  (主题生成审计日志)
       #   - state/header_cache/           (刊头图本地缓存,避免 Pexels 重复请求)
+      #   - state/journal_v2.json         (上期已刊信号与情绪分，仅新版)
       # 用 actions/cache 把 state/ 跨 run 持久化。
       # key 用 run_id + run_attempt，避免重跑撞上不可变旧缓存；前缀恢复最近状态。
       - name: Restore state from previous run

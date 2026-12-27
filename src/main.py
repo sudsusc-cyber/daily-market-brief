@@ -69,6 +69,7 @@ from src.utils.dates import now_beijing
 from src.utils.delivery import clear_delivery_receipt, write_delivery_receipt
 from src.utils.holidays import should_send_today
 from src.utils.idempotency import already_sent_today
+from src.utils.journal_state import read_previous_issue, save_issue
 from src.utils.publication import candidate_sources, published_pending, summary_urls
 from src.utils.runtime_budget import RuntimeBudget, llm_wall_timeout_seconds
 from src.utils.secrets import mask_emails
@@ -282,6 +283,7 @@ def main() -> int:
     logger.info("main.start  generated_at=%s", now_bj.isoformat(timespec="seconds"))
 
     force_send = os.environ.get("FORCE_SEND", "").strip().lower() in ("1", "true")
+    journal_v2 = os.environ.get("JOURNAL_EDITION") == "v2"
 
     # ---------- 节假日预检(M6;cron 仍按周二-周六触发,但美股节假日要跳过) ----------
     if not force_send:
@@ -565,7 +567,10 @@ def main() -> int:
         figure_footnotes = figure_filter.assign_footnotes(figure_summaries)
 
     logger.info("processors.sentiment_judge")
-    sentiment_verdict = sentiment_judge.judge(sentiment_bundle, client=llm)
+    sentiment_verdict = (
+        sentiment_judge.score_sentiment(sentiment_bundle)
+        if journal_v2 else sentiment_judge.judge(sentiment_bundle, client=llm)
+    )
     if sentiment_verdict and sentiment_verdict.get("argument_fallback"):
         _record_quality_alert("市场情绪文字说明加工失败：已使用确定性说明。")
 
@@ -591,10 +596,19 @@ def main() -> int:
     judgment_error = None
     judgment_section = None
 
-    logger.info("processors.holdings_intro")
-    holdings_intro_text = holdings_intro.write_intro(signals, client=llm, history=editorial_history)
-    if signals and holdings_intro_text is None:
-        _record_quality_alert("持仓引言加工失败：已使用确定性说明。")
+    holdings_intro_text = None
+    edition_options = {}
+    if journal_v2:
+        # 新版用实际信号和上期快照写导语，不让模型从单日读数推测首次触发。
+        edition_options = {
+            "journal_v2": True,
+            "previous_issue": read_previous_issue(_STATE_DIR, now_bj.date(), sentiment_verdict),
+        }
+    else:
+        logger.info("processors.holdings_intro")
+        holdings_intro_text = holdings_intro.write_intro(signals, client=llm, history=editorial_history)
+        if signals and holdings_intro_text is None:
+            _record_quality_alert("持仓引言加工失败：已使用确定性说明。")
 
     # ---------- 刊头图(M5) ----------
     logger.info("collect.header_image")
@@ -686,6 +700,7 @@ def main() -> int:
         frontier_labs_items=frontier_labs_items,
         frontier_labs_fallback_note=frontier_labs_fallback_note,
         judgment_section=judgment_section,
+        **edition_options,
     )
 
     # ---------- 主题生成(M5.11:DeepSeek 8 字两段四言古典对仗) ----------
@@ -773,7 +788,7 @@ def main() -> int:
             "frontier": frontier_report.health(),
             "sentiment": {"fallback": sentiment_verdict is None or bool(sentiment_verdict.get("argument_fallback"))},
             "judgment": {"processing_failures": int(judgment_error is not None)},
-            "holdings_intro": {"fallback": bool(signals) and holdings_intro_text is None},
+            "holdings_intro": {"fallback": not journal_v2 and bool(signals) and holdings_intro_text is None},
             "fuel": {"fallback": jiangsu_fuel_alert is not None and jiangsu_fuel_alert.forecast_method == "schedule_only"},
             "collection": {"timeout_count": len(timeout_events())},
         },
@@ -842,6 +857,9 @@ def main() -> int:
         on_progress=delivery_progress,
     )
     delivery_progress(delivery)
+    if journal_v2 and not force_send and delivery.accepted:
+        save_issue(_STATE_DIR, now_bj.date(), signals, sentiment_verdict)
+
     try:
         commit_published_values(
             valuation_displays,

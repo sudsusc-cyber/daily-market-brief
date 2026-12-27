@@ -157,6 +157,7 @@ def _build_mock_valuations() -> dict[str, ValuationDisplay]:
             approved_at="2026-08-28",
         )
         for ticker, (value, symbol) in values.items()
+        if prices.get(ticker)
     }
 
 

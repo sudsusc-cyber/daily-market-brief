@@ -231,6 +231,7 @@ __marimo__/
 
 # 运行时状态(state/* 由 main.py 写入;节假日表是配置应入库)
 state/pushed_figures.json
+state/journal_v2.json
 state/last_13f.json
 state/subject_cache.json
 state/header_cache/

@@ -450,6 +450,8 @@ def render_email(
     macro_news_fallback_note: str | None = None,      # 宏观加工/数据源失败时的受控占位语
     frontier_labs_items: list[Any] | None = None,     # list[FrontierKeyPoint]
     frontier_labs_fallback_note: str | None = None,   # 前沿加工失败时的受控占位语
+    journal_v2: bool = False,
+    previous_issue: dict | None = None,
     judgment_section: dict | None = None,             # Judgment Ledger payload
 ) -> str:
     """
@@ -460,7 +462,7 @@ def render_email(
     """
     generated_at = to_beijing(generated_at)
     env = _build_env()
-    template = env.get_template("email.html.j2")
+    template = env.get_template("journal.html.j2" if journal_v2 else "email.html.j2")
     sentiment_gauge = _build_sentiment_gauge(sentiment_verdict)
     holdings_counts = {
         "total": len(signals),
@@ -489,7 +491,13 @@ def render_email(
             frontier_labs_events=[] if frontier_labs_fallback_note else frontier_labs_items,
         ),
     )
+    journal = None
+    if journal_v2:
+        from src.renderer.journal import build_journal
+
+        journal = build_journal(signals, sentiment_gauge, previous_issue)
     html = template.render(
+        journal=journal,
         signals=signals,
         signal_groups=[
             {
@@ -508,7 +516,7 @@ def render_email(
         logo_cids=logo_cids or {},
         header_image_url=header_image_url,
         holdings_intro=holdings_intro,
-        holdings_intro_fallback=fallback_intro(signals, generated_at),
+        holdings_intro_fallback=None if journal_v2 else fallback_intro(signals, generated_at),
         valuations=valuations or {},
         valuation_checked_at=valuation_checked_at,
         valuation_label=valuation_label,
