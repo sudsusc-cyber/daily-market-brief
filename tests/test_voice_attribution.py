@@ -71,7 +71,7 @@ def test_publication_preserves_original_evidence_and_history(tmp_path):
     assert history.filter_figure(result).items == []
 
 
-def test_reported_statement_dates_are_visible_next_to_sources_not_in_quote():
+def test_reporting_date_notes_are_kept_for_audit_and_omitted_from_the_email():
     now = datetime(2026, 12, 24, 10, tzinfo=UTC)
     title = '黄仁勋表示公司将扩大芯片产能。'
     item = FigureMention(title, '', now, 'https://news.google.com/rss/articles/recent', 'Reuters')
@@ -86,6 +86,7 @@ def test_reported_statement_dates_are_visible_next_to_sources_not_in_quote():
         rendered = render_email(signals=[], generated_at=now, figures=[bundle],
                                 figure_summaries=[result], figure_footnotes=notes)
         soup = BeautifulSoup(rendered, 'html.parser')
-        assert expected in soup.get_text()
-        assert expected not in soup.select_one('blockquote').get_text()
-        assert ('发言日期未独立确认' in soup.get_text()) == (not date)
+        assert notes[0].date_note == result.items[0].date_note == expected
+        assert '报道日期' not in rendered and '发言日期未独立确认' not in rendered
+        assert soup.select_one('a.source-link').get_text(strip=True) == '[1] Reuters'
+        assert soup.select_one('a.source-link')['href'] == item.url

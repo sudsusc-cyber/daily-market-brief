@@ -26,7 +26,7 @@ from markupsafe import Markup
 
 from src.collectors.stocks import StockSignal
 from src.config import BUY_STRATEGIES
-from src.processors.august_intro import fallback_question
+from src.processors.holdings_intro import fallback_intro
 from src.processors.html_safe import is_safe_url
 from src.processors.sentiment_judge import VERDICT_THRESHOLDS, one_sentence_summary
 from src.renderer.news_prose import news_paragraphs, sentence_end
@@ -322,14 +322,6 @@ def _voice_body(point, summary) -> str:
     return signed_text(str(point.text), summary.person, person_en=getattr(summary, "person_en", ""))
 
 
-def _common_report_note(notes) -> str:
-    """A common reporting date belongs once below the sources."""
-    if len(notes) < 2:
-        return ""
-    first = getattr(notes[0], "date_note", "")
-    return first if first and all(getattr(n, "date_note", "") == first for n in notes) else ""
-
-
 def _build_env() -> Environment:
     env = Environment(
         loader=FileSystemLoader(_TEMPLATE_DIR),
@@ -351,7 +343,6 @@ def _build_env() -> Environment:
     env.filters["cjk_spaced"] = add_cjk_spacing
     env.filters["news_paragraphs"] = news_paragraphs
     env.filters["voice_body"] = _voice_body
-    env.filters["common_report_note"] = _common_report_note
     env.filters["sentence_end"] = sentence_end
     env.filters["one_sentence"] = one_sentence_summary
     return env
@@ -564,7 +555,7 @@ def render_email(
         logo_cids=logo_cids or {},
         header_image_url=header_image_url,
         holdings_intro=holdings_intro,
-        holdings_intro_fallback=fallback_question(signals, generated_at),
+        holdings_intro_fallback=fallback_intro(signals, generated_at),
         valuations=valuations or {},
         valuation_checked_at=valuation_checked_at,
         valuation_label=valuation_label,

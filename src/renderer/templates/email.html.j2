@@ -147,7 +147,7 @@
               <tr>
                 <td style="padding:18px 4px 8px 4px; font-family:{{ serif_body }}; font-size:16px; line-height:1.9; color:{{ color_ink_soft }}; letter-spacing:0.02em;">
                   {%- if holdings_intro %}
-                  {{ holdings_intro | cjk_spaced }}
+                  {{ holdings_intro }}
                   {%- else %}
                   {{ holdings_intro_fallback }}
                   {%- endif %}
@@ -624,11 +624,9 @@
         <tr>
           <td style="padding:8px 24px 0 24px;">
             <div style="padding-top:12px; border-top:0.5px solid {{ color_hairline }}; line-height:2.0;">
-              {% set shared_note = figure_footnotes | common_report_note %}
               {% for fn in figure_footnotes %}
-              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a><span style="color:{{ color_muted }}; font-size:11.5px; margin-right:18px;">{% if fn.date_note and not shared_note %} · {{ fn.date_note }}{% endif %}</span>
+              <a class="source-link" href="{{ fn.url | safe_url }}" target="_blank" rel="noopener" style="display:inline-block; max-width:100%; color:#0563C1; text-decoration:none; font-family:Charter,Georgia,serif; font-size:11.5px; letter-spacing:0.02em; margin-right:18px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;">[{{ fn.index }}] {{ fn.source }}</a>
               {% endfor %}
-              {% if shared_note %}<div style="color:{{ color_muted }}; font-size:11.5px; line-height:1.65;">{{ shared_note }}</div>{% endif %}
             </div>
           </td>
         </tr>
