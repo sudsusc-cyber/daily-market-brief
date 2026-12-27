@@ -399,10 +399,40 @@ class FigureSummary:
     content_rejections: list[str] = field(default_factory=list)
     verification_audit: list[dict] = field(default_factory=list)
     failure_kind: str = ""
+    translation_issues: list[dict] = field(default_factory=list)
 
     @property
     def translation_failure_count(self) -> int:
         return sum(reason.endswith("reason=translation_unavailable") for reason in self.content_rejections)
+
+
+def _translation_issue(item, index: int, *, backfill: bool) -> dict:
+    """Read the final attempt before indexes restart in a second scoring window."""
+    diagnostic = getattr(item, "translation_diagnostic", {}) or {}
+    translated = getattr(item, "translated_excerpt", "") or getattr(item, "translated_title", "")
+    received = diagnostic.get("candidate") or (translated and translated != factual_excerpt(item))
+    checks = diagnostic.get("errors", [])
+    if received and not checks:
+        checks = publication_diagnostic(item)["errors"]
+    return {
+        "window": 2 if backfill else 1,
+        "index": index,
+        "kind": "translation_rejected" if received else "translation_missing",
+        "checks": [diagnostic_text(check, 100) for check in checks[:12]],
+    }
+
+
+def verification_outcomes(results: list[FigureSummary], published: list[FigureSummary]) -> dict:
+    """Distinguish a rejected source from absence of a speaker in the actual edition."""
+    speakers = {group.person for group in published}
+    return {
+        group.person: {
+            "publication": ("published" if group.person in speakers else
+                            "not_selected" if group.items else "no_eligible_statement"),
+            "translation_issues": group.translation_issues,
+        }
+        for group in results if group.error or group.content_rejections
+    }
 
 
 def _report_day(item) -> date | None:
@@ -770,10 +800,18 @@ def _score_window(bundle, qualified, *, client, history, first_failures, selecti
         ]
     last_error: str | None = None
     kept = []
-    rejected = []
+    rejected = {}
     audit = []
 
     def result(processing_error=None):
+        failures = []
+        for index, reason in sorted(rejected.items()):
+            item_key = issue = None
+            if reason == "translation_unavailable":
+                item = qualified[index - 1]
+                item_key = _voice_copy_key(item)
+                issue = _translation_issue(item, index, backfill=selection_budget is not None)
+            failures.append((f"index={index} reason={reason}", item_key, issue))
         publishable = []
         for point in kept:
             point.history_text = '；'.join(dict.fromkeys(row.get('validated_text', row['output_text']) for row in point.evidence))
@@ -786,28 +824,28 @@ def _score_window(bundle, qualified, *, client, history, first_failures, selecti
                 row['presentation_speaker'] = bundle.person
             if any(unresolved_credit(row['output_text'], bundle.person, person_en=bundle.person_en)
                    for row in point.evidence):
-                rejected.append("reason=unresolved_speaker_credit")
+                failures.append(("reason=unresolved_speaker_credit", None, None))
                 continue
             point.text = '；'.join(dict.fromkeys(row['output_text'] for row in point.evidence))
             publishable.append(point)
         # 两个窗口都从 1 编号。只按同人、同日、同原句消除已核验的翻译失败，
         # 不借用另一个链接的译文，也不从可能截断的诊断记录反推原句。
-        unresolved = rejected
         if first_failures:
             accepted = {(row["url"], row["excerpt"]) for point in publishable for row in point.evidence}
             covered = {_voice_copy_key(item) for item in qualified if (item.url, factual_excerpt(item)) in accepted}
-            unresolved = [reason for reason, key in first_failures if key is None or key not in covered] + rejected
-        elif selection_budget is None and rejected:
-            keys = {f"index={i} reason=translation_unavailable": _voice_copy_key(item)
-                    for i, item in enumerate(qualified, 1)}
-            first_failures.extend((reason, keys.get(reason)) for reason in rejected)
+            failures = [row for row in first_failures if row[1] is None or row[1] not in covered] + failures
+        elif selection_budget is None:
+            first_failures.extend(failures)
+        unresolved = [reason for reason, _, _ in failures]
+        translation_issues = [issue for _, _, issue in failures if issue]
         errors = [redact_secrets(str(error))[:240] for error in [bundle.error, processing_error, *unresolved] if error]
         failure_kind = ("processing" if processing_error else "source" if bundle.error
                         else "translation" if unresolved and all(r.endswith("reason=translation_unavailable") for r in unresolved)
                         else "evidence" if unresolved else "")
         summary = FigureSummary(person=bundle.person, person_en=bundle.person_en, items=publishable,
                                 error="; ".join(errors) or None, processing_error=processing_error,
-                                content_rejections=unresolved, verification_audit=[*audit, preselection], failure_kind=failure_kind)
+                                content_rejections=unresolved, verification_audit=[*audit, preselection],
+                                translation_issues=translation_issues, failure_kind=failure_kind)
         return history.filter_figure(summary) if history is not None else summary
 
     if not qualified:
@@ -857,7 +895,7 @@ def _score_window(bundle, qualified, *, client, history, first_failures, selecti
                                      for index, item in enumerate(qualified, 1)]})
         if parsed.covered_indexes:
             kept = parsed.items
-            rejected = [f"index={index} reason={reason}" for index, reason in sorted(parsed.rejected_indexes.items())]
+            rejected = parsed.rejected_indexes
         if parsed.is_complete(len(qualified)):
             # Only a complete, explicit low score is a decline. Never cache a
             # failure of the source, protocol, translation or provider.
@@ -877,7 +915,7 @@ def _score_window(bundle, qualified, *, client, history, first_failures, selecti
                 nonlocal kept, rejected
                 checked = _parse_output_result(selection, qualified, person=bundle.person, person_en=bundle.person_en)
                 kept = checked.items
-                rejected = [f"index={i} reason={reason}" for i, reason in sorted(checked.rejected_indexes.items())]
+                rejected = checked.rejected_indexes
                 return result()
 
             return _PendingVoice(retry, audit, finish, bool(kept))

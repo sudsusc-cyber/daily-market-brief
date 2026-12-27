@@ -24,7 +24,7 @@ from src.processors.presentation_vocabulary import (
 HOLDINGS = [*ACTIVE_HOLDINGS, Holding("0700.HK", "腾讯控股", "tencent.com"),
             Holding("9992.HK", "泡泡玛特", "popmart.com")]
 
-PRESENTATION_VERSION = 29
+PRESENTATION_VERSION = 30
 _MEDIA_LABELS_V24 = {label.casefold(): group for group in (
     *_PUBLISHERS.values(),
     ("Forbes", "福布斯"),
@@ -692,7 +692,7 @@ def replay_presentation(validated: str, row: dict) -> str:
     if version == 3:
         output = present(validated, source_name=str(row.get("source_name", "")), _version=3).text
         return voice_text(output, str(row.get("presentation_speaker", "")), _version=version) if row.get("presentation_speaker") else output
-    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, PRESENTATION_VERSION):
+    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, PRESENTATION_VERSION):
         output = present(validated, source_name=str(row.get("source_name", "")), original_text=str(row.get("excerpt", "")), _version=version).text
         if version >= 18 and row.get('source_kind') == 'analysis':
             output = '作者分析：' + output

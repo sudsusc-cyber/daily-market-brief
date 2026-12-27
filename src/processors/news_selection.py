@@ -186,7 +186,7 @@ def program_metadata(item, text: str) -> bool:
 
 def navigation_headline(text: str) -> bool:
     """An article promising reasons/tips is navigation, not those facts."""
-    if re.match(r"(?:What|Here['’]s what|Here is what) (?:this|that|it) means(?: for\b|[.?!]|$)|(?:这|那)(?:对.{1,40})?意味着什么", text, re.I):
+    if re.match(r"(?:What|Here['’]s what|Here is what) (?:this|that|it) (?:(?:actually|really) )?means(?: for\b|[.?!]|$)|(?:这|那)(?:对.{1,40})?(?:实际|究竟|到底)?意味着什么", text, re.I):
         return True
     interview_topic = re.search(r"\b(?:Chair|Secretary|Minister|CEO|Economist)\s+(?:[A-Z][A-Za-z.]*\s+){0,3}on\s+[^:：!?]+$", text)
     if interview_topic and not re.search(r'[“”"‘’]|\b(?:says|said|warns|expects)\b', text, re.I):
