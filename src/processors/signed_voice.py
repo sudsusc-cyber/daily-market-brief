@@ -73,7 +73,31 @@ def _content(act: str, body: str, source: str) -> str:
     return body.strip()
 
 
-def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | None = None) -> str:
+def _topic_statement(text: str, front: str, source: str) -> str:
+    """Keep the subject of an answer, including amounts, without inventing a causal link."""
+    # Parse the whole frame first. Otherwise the generic bridge swallows the
+    # topic in 在谈及…时, or the short verb 谈及 leaves a dangling 时说.
+    topic = (r"(?:当|在)?(?:谈到|谈及|提到|提及|说起|谈论|讨论|被问及|被问到|回应)"
+             r"(?P<topic>[^，,。！？；：:]{1,90}?)时" + _SEPARATOR)
+    tail = r"(?P<act>回答(?:说|道)?|答道|" + _VERB + r")" + _SEPARATOR + r"(?P<body>[^。！？；]+)"
+
+    def replace(match):
+        subject = match['topic'].strip()
+        body = match['body'].strip()
+        if not subject or not body or body.startswith(('了', '过，', '的，')):
+            return match[0]
+        statement = _content(match['act'], body, source)
+        if subject in ('此事', '这一点', '这一问题', '该问题') or statement.startswith(subject):
+            return statement
+        return '关于' + subject + '，' + statement
+
+    for frame in (front + topic, topic + '(?:' + front + ')?'):
+        text = re.sub(_LEAD + frame + tail, replace, text, flags=re.I)
+    return text
+
+
+def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | None = None,
+                _version: int = 29) -> str:
     """Remove the signed speaker's frame. Never infer a different person's identity."""
     if not text or not person:
         return text
@@ -92,6 +116,8 @@ def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | 
     # used as evidence of identity, which is checked on the source separately.
     title = _CONTEXT + r"(?:该公司|该行|这家公司的?)?" + _ROLE + _BRIDGE
     front = "(?:" + front + "|" + title + ")"
+    if _version >= 29:
+        text = _topic_statement(text, front, source)
     who = r"(?:" + speaker + r"|[我他她其]|本人)"
     view = re.compile(_LEAD + _CONTEXT + r"(?:(?:在" + who + r"(?:看来|眼中)|据" + who
                       + r"(?:介绍|透露|所述)|依" + who + r"之见)[，,：:]\s*|"
@@ -133,7 +159,7 @@ def signed_text(text: str, person: str, *, person_en: str = "", binding: dict | 
 
 def unresolved_credit(body: str, person: str, *, person_en: str = "") -> bool:
     """Never publish an unresolved third-party attribution under this byline."""
-    if not body.strip():
+    if not body.strip() or re.search(r"时\s*[，,]?\s*" + _SAY + r"\s*[，,：:]", body):
         return True
     name = _speaker(person, person_en, {})
     # Unknown third parties cannot simply lose their names and become the

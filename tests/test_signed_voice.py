@@ -63,3 +63,35 @@ def test_do_not_transfer_someone_elses_opinion_to_the_byline(other):
     body = signed_text("周芮说，" + other + BODY, "周芮")
     assert body == other + BODY
     assert unresolved_credit(body, "周芮")
+
+
+@pytest.mark.parametrize("frame", [
+    "周芮谈到{}时说，", "周芮在谈及{}时表示，", "该公司董事长被问到{}时坦言：",
+    "周芮被问及{}时回答，", "在谈及{}时，周芮指出，", "当被问及{}时，她回应称，", "提到{}时说，",
+    "周芮在发布会上谈论{}时告诉记者，", "本人说起{}时强调，",
+])
+def test_topic_belongs_to_the_statement_even_when_the_reporting_clause_moves(frame):
+    topic = "8%的年度增长目标"
+    body = "今年可能无法实现。"
+    result = signed_text(frame.format(topic) + body, "周芮")
+    assert result == "关于8%的年度增长目标，今年可能无法实现。"
+    assert not unresolved_credit(result, "周芮")
+    assert signed_text(result, "周芮") == result
+
+
+def test_topic_does_not_erase_the_force_of_the_statement_or_duplicate_its_subject():
+    assert signed_text("周芮谈及新厂时否认已签约。", "周芮") == "关于新厂，否认已签约。"
+    assert signed_text("周芮谈到租金时说，租金可能下调。", "周芮") == "租金可能下调。"
+    assert unresolved_credit("一项尚未获批的投资计划时说，明年将复议。", "周芮")
+    assert not unresolved_credit("可实时说明设备状态。", "周芮")
+
+
+def test_previous_signed_topic_replays_under_its_original_version():
+    from src.processors.news_presentation import PRESENTATION_VERSION, replay_presentation
+
+    original = "Rae Zhou says borrowing costs may rise."
+    binding = {"person": "周芮", "person_en": "Rae Zhou", "excerpt": original, "kind": "named_speech"}
+    row = dict(presentation_speaker="周芮", speaker_attribution=binding, excerpt=original)
+    text = "周芮谈到融资时说，借款成本可能上涨。"
+    assert replay_presentation(text, dict(row, presentation_version=28)) == "融资时说，借款成本可能上涨。"
+    assert replay_presentation(text, dict(row, presentation_version=PRESENTATION_VERSION)) == "关于融资，借款成本可能上涨。"

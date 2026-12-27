@@ -24,7 +24,7 @@ from src.processors.presentation_vocabulary import (
 HOLDINGS = [*ACTIVE_HOLDINGS, Holding("0700.HK", "腾讯控股", "tencent.com"),
             Holding("9992.HK", "泡泡玛特", "popmart.com")]
 
-PRESENTATION_VERSION = 28
+PRESENTATION_VERSION = 29
 _MEDIA_LABELS_V24 = {label.casefold(): group for group in (
     *_PUBLISHERS.values(),
     ("Forbes", "福布斯"),
@@ -564,7 +564,7 @@ def voice_text(text: str, person: str, *, binding: dict | None = None, _version:
         # after its antecedent. Never substitute an employer for the speaker.
         if original and ("发布其" in text or "推出其" in text or "开放其" in text or "作为履行" in text):
             text = _bound_voice_prose(text, name, original, _version) or text
-        return signed_text(text, person, binding=binding)
+        return signed_text(text, person, binding=binding, _version=_version)
     if _version >= 23 and bound and isinstance(binding.get('excerpt'), str) and binding['excerpt']:
         prose = _bound_voice_prose(text, name, binding['excerpt'], _version)
         if prose is not None:
@@ -692,7 +692,7 @@ def replay_presentation(validated: str, row: dict) -> str:
     if version == 3:
         output = present(validated, source_name=str(row.get("source_name", "")), _version=3).text
         return voice_text(output, str(row.get("presentation_speaker", "")), _version=version) if row.get("presentation_speaker") else output
-    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, PRESENTATION_VERSION):
+    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, PRESENTATION_VERSION):
         output = present(validated, source_name=str(row.get("source_name", "")), original_text=str(row.get("excerpt", "")), _version=version).text
         if version >= 18 and row.get('source_kind') == 'analysis':
             output = '作者分析：' + output
