@@ -66,26 +66,47 @@ def _finite_number(value: float | None) -> float | None:
     return number if math.isfinite(number) else None
 
 
+_POINTER_HALF = 2.5  # 箭头格半宽，单位为色带宽度的百分比
+_LABEL_ROOM = 18.0  # 552px 色带上给读数和折线预留约 100px
+
+
 def _previous_marker(score: float, previous: float | None) -> dict | None:
-    """前值标注放在两个箭头共用行的空白处，下降时左右镜像。"""
+    """折线始终指向前值。放不下文字时朝内折，遇到箭头则穿过两枚箭头之间。"""
     previous = _finite_number(previous)
     if previous is None or not 0 <= previous <= 100:
         return None
 
-    # 色带宽 552px。给文字及折线预留约 100px，两个落点至少相距 6px。
-    # 太近或外侧空间不足时，仅在较宽一侧显示读数，避免折线指错位置。
-    left = previous < score
-    space = round(previous if left else 100 - previous, 6)
-    gap = round(abs(score - previous), 6)
-    # 指针吸附在两端时会完整占用最外侧 5%，折线不能挤进该单元格。
-    line = 18 <= space <= 95 and gap >= 1.2
-    if not line:
-        left = score >= 50
+    center = min(100 - _POINTER_HALF, max(_POINTER_HALF, score))
+    # 两期同时吸附在同一端时，共用黑箭头的实际中线。
+    anchor = previous
+    if max(score, previous) <= _POINTER_HALF or min(score, previous) >= 100 - _POINTER_HALF:
+        anchor = center
+    gap = round(abs(center - anchor), 6)
+    left = anchor < center or (anchor == center and center >= 50)
+    outside = anchor if left else 100 - anchor
+    inward = outside < _LABEL_ROOM
+    label_left = left != inward
+    length = 17
+
+    # 两个落点相距不足约 6px、折线进入吸附格，或内折的文字会压住箭头。
+    if gap < 1.2 or outside > 100 - _POINTER_HALF * 2 or (
+        inward and gap < _LABEL_ROOM + _POINTER_HALF
+    ):
+        side = "gap"
+        space = anchor if label_left else 100 - anchor
+        if inward:
+            # 横线从前值跨过箭头，文字留在箭头以外。色带每分 5.52px。
+            length = max(length, math.ceil(gap * 5.52) + 10)
+    else:
+        side = "left" if left else "right"
+        space = gap - _POINTER_HALF if inward else outside
+
     return {
         "display": f"{previous:.1f}".rstrip("0").rstrip("."),
-        "side": "left" if left else "right",
-        "line": line,
-        "space": space,
+        "side": side,
+        "edge": "right" if label_left else "left",
+        "space": round(space, 6),
+        "length": length,
         "gap": gap,
     }
 
@@ -127,9 +148,9 @@ def _build_sentiment_gauge(
     # 14px 的彩色尾巴，避免字形溢出后由客户端产生不对称的视觉偏移。
     # 中段标记格中心严格等于 score%;0/100 分时吸附边界。
     previous = _previous_marker(score, previous_score)
-    pointer_region_width = 5.0
+    pointer_region_width = _POINTER_HALF * 2
     # 仅当折线落进箭头格时收窄该格，两枚箭头依旧共用本期分数的中线。
-    if previous and previous["line"] and previous["gap"] < pointer_region_width / 2:
+    if previous and previous["side"] != "gap" and previous["gap"] < _POINTER_HALF:
         pointer_region_width = round(previous["gap"] * 1.6, 6)
     if score <= pointer_region_width / 2.0:
         pointer_left = 0.0

@@ -620,14 +620,52 @@ def test_previous_marker_preserves_pointer_and_matches_previous_score(score, pre
 
 
 @pytest.mark.parametrize(
-    "score,previous", [(50, 50), (46, 46.1), (18, 0), (95, 100), (0, 3), (100, 96)]
+    "score,previous,anchor,edge,raised",
+    [
+        (0, 0, 2.5, "left", True),
+        (100, 100, 97.5, "right", True),
+        (50, 50, 50, "right", True),
+        (46, 46.1, 46.1, "left", True),
+        (46, 45.9, 45.9, "right", True),
+        (18, 0, 0, "left", True),
+        (95, 100, 100, "right", True),
+        (0, 3, 3, "left", True),
+        (100, 96, 96, "right", True),
+        (0, 5, 5, "left", False),
+        (100, 95, 95, "right", False),
+        (50, 0, 0, "left", False),
+        (50, 100, 100, "right", False),
+        (20.5, 0, 0, "left", False),
+        (79.5, 100, 100, "right", False),
+    ],
 )
-def test_previous_without_leader_when_too_close_or_near_edge(score, previous):
+def test_previous_leader_at_overlap_and_edges(score, previous, anchor, edge, raised):
     doc = BeautifulSoup(_mood_email(score, previous), "html.parser")
     axis = doc.select_one("[data-sentiment-pointer-axis]")
-    assert f"前值 {previous}" in axis.get_text(" ", strip=True)
-    assert not axis.select("[rowspan]")
+    assert axis.select_one("[rowspan]").get_text(" ", strip=True) == f"前值 {previous}"
+    lines = axis.select('td[style*="border-top:1px solid #9B8D74"]')
+    assert len(lines) == 1
+    assert f"border-{edge}:1px solid #9B8D74" in lines[0]["style"]
+    assert (lines[0].find_parent(attrs={"data-sentiment-pointer-gap": True}) is not None) == raised
+
+    # 从实际表格列宽反推折线落点，文字换边不能把前值移到别的分数。
+    marker = lines[0].find_parent("table").parent
+    cells = marker.parent.find_all("td", recursive=False)
+    widths = [float(cell["width"].rstrip("%")) for cell in cells]
+    assert sum(widths) == pytest.approx(100)
+    assert min(widths) > 0
+    end = cells.index(marker) + (edge == "right")
+    assert sum(widths[:end]) == pytest.approx(anchor)
     assert len(axis.select("[data-sentiment-pointer-glyph]")) == 1
+    if raised:
+        rows = axis.find_all("tr", recursive=False)
+        assert len(rows) == 3
+        top = rows[0].find_all("td", recursive=False)
+        bottom = rows[2].find_all("td", recursive=False)
+        assert len(top) == len(bottom) == int(rows[1].td["colspan"])
+        assert top.index(axis.select_one("[data-sentiment-score-tail]").parent) == bottom.index(
+            axis.select_one("[data-sentiment-pointer-glyph]").parent
+        )
 
 
 def test_invalid_previous_score_preserves_original_html():
