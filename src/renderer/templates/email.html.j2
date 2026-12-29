@@ -354,46 +354,47 @@
                   {# 气泡主体与箭头共用真实 score% 坐标;两端仅为防溢出而吸附。 #}
                   <table data-sentiment-score-track="true" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed; border-collapse:collapse;">
                     <tr>
-                      {% if sentiment_gauge.bubble_layout.left_width > 0 %}<td width="{{ sentiment_gauge.bubble_layout.left_width }}%" style="width:{{ sentiment_gauge.bubble_layout.left_width }}%; padding:0; font-size:0; line-height:0;">&nbsp;</td>{% endif %}
+                      {% if sentiment_gauge.bubble_layout.left_width > 0 %}<td width="{{ sentiment_gauge.bubble_layout.left_width }}%" style="width:{{ sentiment_gauge.bubble_layout.left_width }}%; padding:0; font-size:0; line-height:0;"></td>{% endif %}
                       <td data-sentiment-score-position="{{ sentiment_gauge.pointer_percent }}" width="{{ sentiment_gauge.bubble_layout.region_width }}%" height="49" align="{{ sentiment_gauge.bubble_layout.align }}" valign="bottom" style="width:{{ sentiment_gauge.bubble_layout.region_width }}%; height:49px; padding:0; font-family:{{ serif_display }}; color:{{ color_ink }}; line-height:1; white-space:nowrap;">
-                        <span data-sentiment-score-bubble="true" style="display:inline-block; vertical-align:bottom; white-space:nowrap; text-align:center;">
-                          <span data-sentiment-score-face="continuous-corner" style="display:block; padding:10px 14px 9px 14px; background-color:{{ sentiment_gauge.active_color }}; -webkit-border-radius:12px; border-radius:12px; white-space:nowrap;">
-                              <span style="font-size:30px; line-height:1; color:#FFFFFF; font-weight:500; letter-spacing:0; {{ numeric_features }}">{{ sentiment_gauge.score_display }}</span>
-                              <span style="font-family:{{ serif_body }}; font-size:11px; line-height:1; color:#FFFFFF; margin-left:4px; letter-spacing:0;">/ 100</span>
+                        <span data-sentiment-score-bubble="true" style="display:inline-block; vertical-align:bottom; font-size:0; line-height:0!important; white-space:nowrap; text-align:center;">
+                          <span data-sentiment-score-face="continuous-corner" style="display:block; font-size:0!important; line-height:0px!important; padding:10px 14px 9px 14px; background-color:{{ sentiment_gauge.active_color }}; -webkit-border-radius:12px; border-radius:12px; white-space:nowrap;">
+                              <span style="font-size:30px; line-height:30px!important; color:#FFFFFF; font-weight:500; letter-spacing:0; {{ numeric_features }}">{{ sentiment_gauge.score_display }}</span>
+                              <span style="font-family:{{ serif_body }}; font-size:11px; line-height:11px!important; color:#FFFFFF; margin-left:4px; letter-spacing:0;">/ 100</span>
                           </span>
                         </span>
                       </td>
-                      {% if sentiment_gauge.bubble_layout.right_width > 0 %}<td width="{{ sentiment_gauge.bubble_layout.right_width }}%" style="width:{{ sentiment_gauge.bubble_layout.right_width }}%; padding:0; font-size:0; line-height:0;">&nbsp;</td>{% endif %}
+                      {% if sentiment_gauge.bubble_layout.right_width > 0 %}<td width="{{ sentiment_gauge.bubble_layout.right_width }}%" style="width:{{ sentiment_gauge.bubble_layout.right_width }}%; padding:0; font-size:0; line-height:0;"></td>{% endif %}
                     </tr>
                   </table>
 
                   {# 前值只占用箭头两侧已有的空白。折线末端对应前值的百分位。 #}
                   {% set prior = sentiment_gauge.previous %}
                   {% macro prior_text() -%}
-                    <span style="font:11px/15px {{ serif_body }}; letter-spacing:.1em; color:#766E61;">前值</span><span style="font-family:{{ serif_body }}; font-size:14px; line-height:15px; letter-spacing:.01em; color:#685F52;">&nbsp; {{ prior.display }}</span>
+                    <span style="font-family:{{ serif_body }}; font-size:11px; line-height:15px!important; letter-spacing:.1em; color:#766E61;">前值</span><span style="font-family:{{ serif_body }}; font-size:14px; line-height:15px!important; letter-spacing:.01em; color:#685F52;">&nbsp; {{ prior.display }}</span>
                   {%- endmacro %}
                   {% macro pointer_side(side, width) -%}
                     {% if width > 0 %}
                       {% set edge = 'right' if side == 'left' else 'left' %}
                       {% if not prior or prior.side != side %}
-                      <td width="{{ width }}%" style="width:{{ width }}%; padding:0; font-size:0; line-height:0;">&nbsp;</td>
+                      <td width="{{ width }}%" style="width:{{ width }}%; padding:0; font-size:0; line-height:0;"></td>
                       {% elif not prior.line %}
-                      <td width="{{ width }}%" align="{{ edge }}" valign="bottom" style="width:{{ width }}%; padding:0 0 4px; line-height:16px; white-space:nowrap;">{{ prior_text() }}</td>
+                      <td width="{{ width }}%" align="{{ edge }}" valign="bottom" style="width:{{ width }}%; padding:0 0 4px; line-height:16px!important; white-space:nowrap;">{{ prior_text() }}</td>
                       {% else %}
                       {% set gap = (width - prior.space) | round(6) %}
-                      {% if side == 'right' and gap > 0 %}<td width="{{ gap }}%" style="padding:0; font-size:0; line-height:0;">&nbsp;</td>{% endif %}
-                      <td width="{{ prior.space }}%" align="{{ edge }}" valign="bottom" style="padding:0 0 2px; font-size:0; line-height:0;">
-                        <table role="presentation" border="0" cellspacing="0" cellpadding="0" align="{{ edge }}" style="border-collapse:separate; border-spacing:0;">
+                      {% if side == 'right' and gap > 0 %}<td width="{{ gap }}%" style="width:{{ gap }}%; padding:0; font-size:0; line-height:0;"></td>{% endif %}
+                      <td width="{{ prior.space }}%" align="{{ edge }}" valign="bottom" style="width:{{ prior.space }}%; padding:0 0 2px; font-size:0; line-height:0;">
+                        {# 邮箱对嵌套单元格重设行高时，空格也会撑高两行。折线只用空单元格绘制，不依赖继承的字号。 #}
+                        <table role="presentation" border="0" cellspacing="0" cellpadding="0" align="{{ edge }}" style="border-collapse:separate; border-spacing:0; empty-cells:show;">
                           <tr>
-                            {% set label %}<td rowspan="2" style="white-space:nowrap; line-height:16px; font-size:12px; padding:0; padding-{{ edge }}:7px; vertical-align:middle;">{{ prior_text() }}</td>{% endset %}
+                            {% set label %}<td rowspan="2" style="white-space:nowrap; line-height:16px!important; font-size:12px; padding:0; padding-{{ edge }}:7px; vertical-align:middle;">{{ prior_text() }}</td>{% endset %}
                             {% if side == 'left' %}{{ label }}{% endif %}
-                            <td width="17" height="9" style="width:17px; height:9px; padding:0; font-size:0; line-height:0;">&nbsp;</td>
+                            <td width="17" height="9" style="width:17px; height:9px; padding:0; font-size:0!important; line-height:0!important;"></td>
                             {% if side == 'right' %}{{ label }}{% endif %}
                           </tr>
-                          <tr><td height="9" style="padding:0; font-size:0; line-height:0; border-top:1px solid #9B8D74; border-{{ edge }}:1px solid #9B8D74; border-top-{{ edge }}-radius:4px; height:9px;">&nbsp;</td></tr>
+                          <tr><td height="9" style="padding:0; font-size:0!important; line-height:0!important; border-top:1px solid #9B8D74; border-{{ edge }}:1px solid #9B8D74; border-top-{{ edge }}-radius:4px; height:9px;"></td></tr>
                         </table>
                       </td>
-                      {% if side == 'left' and gap > 0 %}<td width="{{ gap }}%" style="padding:0; font-size:0; line-height:0;">&nbsp;</td>{% endif %}
+                      {% if side == 'left' and gap > 0 %}<td width="{{ gap }}%" style="width:{{ gap }}%; padding:0; font-size:0; line-height:0;"></td>{% endif %}
                       {% endif %}
                     {% endif %}
                   {%- endmacro %}
@@ -402,9 +403,9 @@
                     <tr>
                       {{ pointer_side('left', sentiment_gauge.pointer_layout.left_width) }}
                       <td data-sentiment-tail-position="{{ sentiment_gauge.pointer_percent }}" data-sentiment-pointer-position="{{ sentiment_gauge.pointer_percent }}" width="{{ sentiment_gauge.pointer_layout.region_width }}%" align="{{ sentiment_gauge.pointer_layout.align }}" valign="top" style="width:{{ sentiment_gauge.pointer_layout.region_width }}%; padding:0; font-family:Arial,sans-serif; text-align:center;">
-                        <span data-sentiment-score-tail="true" style="display:block; width:100%; height:8px; text-align:center; font-size:14px; line-height:8px; color:{{ sentiment_gauge.active_color }};">&#9660;</span>
-                        <span data-sentiment-pointer-gap="true" style="display:block; width:100%; height:12px; font-size:0; line-height:12px;">&nbsp;</span>
-                        <span data-sentiment-pointer-glyph="true" style="display:block; width:100%; height:10px; text-align:center; font-size:10px; line-height:10px; color:{{ color_ink }};">▼</span>
+                        <span data-sentiment-score-tail="true" style="display:block; width:100%; height:8px; text-align:center; font-size:14px; line-height:8px!important; color:{{ sentiment_gauge.active_color }};">&#9660;</span>
+                        <span data-sentiment-pointer-gap="true" style="display:block; width:100%; height:12px; font-size:0; line-height:12px!important;">&nbsp;</span>
+                        <span data-sentiment-pointer-glyph="true" style="display:block; width:100%; height:10px; text-align:center; font-size:10px; line-height:10px!important; color:{{ color_ink }};">▼</span>
                       </td>
                       {{ pointer_side('right', sentiment_gauge.pointer_layout.right_width) }}
                     </tr>
@@ -419,7 +420,7 @@
                         <table data-sentiment-color-bar="true" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0;">
                           <tr>
                             {% for cell in sentiment_gauge.cells %}
-                            <td data-sentiment-glass-cell="true" width="5%" height="14" style="width:5%; height:14px; padding:0; line-height:14px; font-size:0; background-color:{{ cell.color }}; background-image:linear-gradient(180deg,rgba(255,255,255,0.64) 0%,rgba(255,255,255,0.18) 42%,rgba(255,255,255,0.01) 64%,rgba(26,26,26,0.10) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.58),inset 0 -1px 0 rgba(26,26,26,0.10); border-radius:{% if loop.first %}999px 0 0 999px{% elif loop.last %}0 999px 999px 0{% else %}0{% endif %}; border-right:{% if not loop.last %}1px solid #EEE9E0{% else %}0{% endif %};">&nbsp;</td>
+                            <td data-sentiment-glass-cell="true" width="5%" height="14" style="width:5%; height:14px; padding:0; line-height:14px!important; font-size:0; background-color:{{ cell.color }}; background-image:linear-gradient(180deg,rgba(255,255,255,0.64) 0%,rgba(255,255,255,0.18) 42%,rgba(255,255,255,0.01) 64%,rgba(26,26,26,0.10) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.58),inset 0 -1px 0 rgba(26,26,26,0.10); border-radius:{% if loop.first %}999px 0 0 999px{% elif loop.last %}0 999px 999px 0{% else %}0{% endif %}; border-right:{% if not loop.last %}1px solid #EEE9E0{% else %}0{% endif %};">&nbsp;</td>
                             {% endfor %}
                           </tr>
                         </table>
