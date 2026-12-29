@@ -17,7 +17,7 @@ from src.processors.event_semantics import (
     EVENTS as _EVENTS,
 )
 from src.processors.event_semantics import (
-    MODALITY as _MODALITY,
+    MODALITY as _BASE_MODALITY,
 )
 from src.processors.event_semantics import (
     NEGATION as _BASE_NEGATION,
@@ -29,7 +29,9 @@ from src.processors.event_semantics import (
 from src.processors.presentation_vocabulary import _LOCALIZED_TERMS_V9
 from src.processors.translation_attribution import attribution_errors
 
-_NEGATION = _BASE_NEGATION + r"|[未没不](?=持有|拥有|启动|盈利)"
+_NEGATION = _BASE_NEGATION + r"|[未没不](?=持有|拥有|启动|盈利|预计|预期|上升|上涨|下降|下跌|增长|同意)|\b(?:fails?|failed) to\b"
+_PURPOSE = r"\baimed at(?=\s+[a-z]+ing\b)"
+_MODALITY = _BASE_MODALITY + r"|\b(?:expecting|potentially)\b|将(?=下令)|" + _PURPOSE
 
 _ENTITIES = {
     "Microsoft": ("Microsoft", "微软"), "Google": ("Google", "谷歌"),
@@ -347,12 +349,19 @@ def _claim_entity_order(text: str, *, formal_names: bool = False) -> list[str]:
     return _entity_order(text)
 
 
-def _scoped_states(text: str) -> set[tuple]:
+def _scoped_states(text: str, *, forecast: bool = False) -> set[tuple]:
     states = set()
     # Bind polarity/modality to the event clause so a 'not' elsewhere cannot
     # bless a reversed approval/completion assertion.
+    events = ("approval", "completion", "acquisition", "launch", "payment", "person_release",
+              "asset_release", "reserve_drawdown", "pause", "cancel", "delay")
+    if forecast:
+        events += ("raise", "cut", "fall", "revenue", "profit")
+    # In "may cancel if talks fail to ..." the failure belongs to the
+    # condition and does not negate the preceding decision.
+    text = re.sub(r"\bif\b(?=[^,;.!?]{0,80}\b(?:fails?|failed) to\b)", ",if", text, flags=re.I)
     for clause in re.split(r"[，,；;。!?]|\bbut\b|但是|但", text, flags=re.I):
-        for event in ("approval", "completion", "acquisition", "launch", "payment", "person_release", "asset_release", "reserve_drawdown", "pause", "cancel", "delay"):
+        for event in events:
             if re.search(_EVENTS[event], clause, re.I):
                 states.add((event, bool(re.search(_NEGATION, clause, re.I)),
                             bool(re.search(_MODALITY, clause, re.I))))
@@ -633,6 +642,109 @@ def _comparative_cost(original: str, translated: str, errors: list[str]) -> str:
     return comparative
 
 
+def _expectation_predicates(original: str, translated: str, errors: list[str]) -> tuple[str, str]:
+    # A forecast by market participants cannot be replaced by a prediction
+    # about the market price in an unrelated clause.
+    for role, equivalents in (
+        ("traders?", "交易员|交易商|交易者"),
+        ("investors?", "投资者|投资人"),
+        ("analysts?", "分析师"),
+        ("economists?", "经济学家"),
+    ):
+        if (re.search(rf"\b{role} (?:are |were |is |was )?(?:not )?expecting\b", original, re.I)
+                and not re.search(rf"(?:{equivalents})(?:们|普遍|仍|也|均|不|未|的|并未|并不|表示|认为|，|,|\s){{0,8}}"
+                                  r"(?:预计|预期|预料|预测)", translated)):
+            errors.append("forecast_source")
+    translated = re.sub(r"预料|预测", "预计", translated)
+    if (not re.search(r"\bexpecting\b[^,;.!?]{0,60}\b(?:already|had|has|have)\b", original, re.I)
+            and re.search(r"(?:预计|预期)[^,;。！？]{0,30}已(?!知)", translated)):
+        errors.append("forecast_execution")
+    if (re.search(r"\blimited (?:[a-z-]+ ){0,2}(?:impact|repercussions?|effects?|fallout)\b", original, re.I)
+            and not re.search(r"(?:影响|冲击|后果|波及)[^,;。！？]{0,12}(?<![非无不])(?:有限|不大|很小|轻微)"
+                              r"|(?:有限|轻微|很小)的?(?:影响|冲击|后果)", translated)):
+        errors.append("impact_magnitude")
+    # Keep a realised currency move attached to its own currency when
+    # Chinese inverts the order of two market moves.
+    for name, alias in ((r"(?:^|the |US |U\.S\. )dollar", "美元"), ("yen", "日元"), ("euro", "欧元")):
+        if re.search(rf"\b{name} slipped\b", original, re.I):
+            move = rf"({alias}(?:汇率)?(?:小幅|略有|继续|进一步)?)(?:走软|走弱|走低|下跌|下滑|回落|贬值)"
+            translated, count = re.subn(move, r"\1下跌", translated)
+            if not count:
+                errors.append("currency_direction")
+            original = re.sub(rf"\b({name}) slipped\b", r"\1 fell", original, flags=re.I)
+    return original, translated
+
+
+def _report_status(original: str, translated: str, errors: list[str]) -> tuple[str, str]:
+    # An incoming officer has not taken office. Match the role before
+    # consuming the paired time markers, leaving all other forecasts intact.
+    if re.search(r"\bincoming\b", original, re.I):
+        for role, title in (
+            ("(?:house )?speaker", "议长"), ("president", "总统|总裁"),
+            ("chief executive(?: officer)?|CEO", "首席执行官|CEO"),
+            ("chair(?:man|woman|person)?", "主席|董事长"),
+        ):
+            if re.search(rf"\bincoming (?:{role})\b", original, re.I):
+                translated, count = re.subn(
+                    rf"(?<![不非未])即将(?=(?:上任|就任|就职)的?[^,。;]{{0,16}}(?:{title}))", "", translated, count=1,
+                )
+                if not count and not re.search(rf"候任[^,。;]{{0,16}}(?:{title})", translated):
+                    errors.append("incoming_role")
+    # A second clause cannot supply an unrelated negative or turn a
+    # condition into a result that has already happened.
+    condition = r"(?:如果|若|一旦|假如|前提是)[^,。;]{0,40}"
+    if (re.search(r"\bif\b[^,;.!?]{0,80}\b(?:fails?|failed) to\b", original, re.I)
+            and not re.search(condition + r"(?:未能|无法|没有|不能)", translated)):
+        errors.append("negative_condition")
+    if (re.search(r"\bif\b[^,;.!?]{0,80}\b(?:do|does) not agree to\b", original, re.I)
+            and not re.search(condition + r"(?:不同意|未同意|拒绝)", translated)):
+        errors.append("conditional_consent")
+    # A completed attack is not a product launch. Require the matching
+    # completed action, independent of any conditional follow-up threat.
+    for action, verb in (("air ?strikes?", "空袭"), ("attacks?", "攻击|袭击|进攻")):
+        if re.search(rf"\blaunched (?:an? )?{action}\b", original, re.I):
+            action_zh = rf"(?:发动|发起|实施)了?(?:一次|一轮)?(?:{verb})"
+            if (not re.search(action_zh, translated)
+                    or re.search(r"(?:不|未|没有|将|拟|否认|计划|可能|准备|预计)(?:会|曾|已)?" + action_zh, translated)):
+                errors.append("action_type")
+            original = re.sub(rf"\blaunched (?=(?:an? )?{action}\b)", "carried out ", original, flags=re.I)
+    if (re.search(r"\bthreatened\b[^.;!?]{0,80}\bif\b", original, re.I)
+            and not re.search(r"(?:威胁|扬言)", translated)):
+        errors.append("conditional_threat")
+    return original, translated
+
+
+def _report_predicates(original: str, translated: str, errors: list[str]) -> tuple[str, str]:
+    """Match financial reporting idioms in the feature copy only."""
+    if re.search(r"\bexpecting\b", original, re.I):
+        original, translated = _expectation_predicates(original, translated, errors)
+    if re.search(_PURPOSE, original, re.I):
+        if not re.search(r"旨在|(?<!同)意在|力求|目的是|以便|为了", translated):
+            errors.append("purpose")
+        actions = {"reducing": "reduce", "increasing": "increase", "boosting": "boost", "expanding": "expand"}
+        original = re.sub(r"\baimed at (\w+ing)\b", lambda m: "aims to " + actions[m[1].lower()]
+                          if m[1].lower() in actions else m[0], original, flags=re.I)
+        translated = re.sub(r"目的是|以便|为了", "旨在", translated)
+    # With a punctuation boundary this is a list of included features, not
+    # a statement that the supplier has finished a project.
+    if re.search(r"[,—]\s*complete with\b", original, re.I):
+        if not re.search(r"(?<![不未没])(?:配备|配有|附带|自带|包含|带有)", translated):
+            errors.append("included_feature")
+        original = re.sub(r"([,—]\s*)complete with\b", r"\1including", original, flags=re.I)
+    # 'Settled lower' describes a market fall. 'Lower rates' must continue
+    # to be checked separately as an active cut.
+    if re.search(r"\b(?:settled|closed|ended) lower\b", original, re.I):
+        original = re.sub(r"\b(?:settled|closed|ended) lower\b", "fell", original, flags=re.I)
+        translated = re.sub(r"收低|收跌|低收", "下跌", translated)
+    # The financial measure 每股收益 is EPS, not an additional, separate
+    # profit event. Never substitute ticker or model identifiers.
+    if re.search(r"\bEPS\b", original) and not re.search(r"[(：:$]\s*EPS\b|\bEPS[-.]\w", original):
+        translated = translated.replace("每股收益", " EPS ")
+    original = re.sub(r"\bjump(?:s|ed|ing)?(?=\s+(?:by\s+)?\d)", "rose", original, flags=re.I)
+    translated = re.sub(r"跃升(?=\s*\d)", "上升", translated)
+    return original, translated
+
+
 def translation_errors(original: str, translated: str) -> list[str]:
     from src.processors.news_selection import chinese_prose, strip_source_prefix
 
@@ -662,6 +774,8 @@ def translation_errors(original: str, translated: str) -> list[str]:
     # does not introduce an unrelated acronym. Preserve explicit source AI tokens.
     if re.search(r'\bagentic\b', original, re.I) and not re.search(r'\bAI\b', original):
         translated = re.sub(r'\bAI\s*(?=智能体)', '', translated)
+    original, translated = _report_status(original, translated, errors)
+    original, translated = _report_predicates(original, translated, errors)
     original, translated = _news_intent(original, translated, errors)
     original = _comparative_cost(original, translated, errors)
     original = normalize_event_text(original)
@@ -891,7 +1005,8 @@ def translation_errors(original: str, translated: str) -> list[str]:
     if (_claim_entity_order(original) != _claim_entity_order(translated)
             and _claim_entity_order(original, formal_names=True) != _claim_entity_order(translated, formal_names=True)):
         errors.append('entity_order')
-    if _scoped_states(original) != _scoped_states(translated):
+    forecast = bool(re.search(r"\bexpecting\b", original, re.I))
+    if _scoped_states(original, forecast=forecast) != _scoped_states(translated, forecast=forecast):
         errors.append('event_scope')
     # Preserve identifiers, model names and acronyms literally (including unknown ones).
     # Match versioned model names first and greedily; a grammatical acronym
