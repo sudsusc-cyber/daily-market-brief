@@ -275,8 +275,10 @@ def test_main_sends_controlled_edition_and_does_not_consume_unpublished_news(mon
             assert manifest["content"]["diagnostics"]["frontier"]["content_rejections"]
             assert len(manifest["content"]["summary_mapping"]["frontier"]) == 1
         else:
-            assert "本期暂不刊载" in body
-            assert not health["frontier"]["silence"]
+            assert "前沿动态" not in body and "本期暂不刊载" not in body
+            assert not health["frontier"]["silence"] and not health["frontier"]["fallback"]
+            assert f"前沿动态状态={expected}" in (tmp_path / "quality.txt").read_text()
+            assert manifest["content"]["status"] == "degraded"
         saved_frontier = main.frontier_labs._load_pushed(tmp_path / "pushed_frontier_labs.json")
         assert set(saved_frontier) == (
             {main.frontier_labs._content_hash("OpenAI", good)} if expected == "partial" or scenario == "frontier_duplicate" else set())

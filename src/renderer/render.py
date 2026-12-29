@@ -497,7 +497,7 @@ def render_email(
     macro_news_silence_note: str | None = None,       # 无宏观新闻时的占位语
     macro_news_fallback_note: str | None = None,      # 宏观加工/数据源失败时的受控占位语
     frontier_labs_items: list[Any] | None = None,     # list[FrontierKeyPoint]
-    frontier_labs_fallback_note: str | None = None,   # 前沿加工失败时的受控占位语
+    frontier_labs_fallback_note: str | None = None,   # 仅供显式指定的编者说明
     judgment_section: dict | None = None,             # Judgment Ledger payload
 ) -> str:
     """
