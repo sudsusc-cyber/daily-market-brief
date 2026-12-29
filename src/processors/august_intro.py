@@ -18,8 +18,9 @@ import math
 from collections import Counter
 from typing import Any
 
-from src.collectors.stocks import StockSignal, _judge_signal
+from src.collectors.stocks import StockSignal
 from src.processors.llm_client import LLMClient
+from src.utils.signal_history import verified
 
 logger = logging.getLogger(__name__)
 
@@ -53,14 +54,9 @@ _TASK_INSTRUCTION = """\
 
 def _signal_detail(s: StockSignal) -> str | None:
     """与持仓表使用同一组参考线。只要买入线有效，观察线缺失不影响信号。"""
-    if s.error:
+    if not verified(s):
         return None
     try:
-        # 复用采集器的有效性检查和大额优先规则，不用四舍五入后的偏离度判断。
-        expected = _judge_signal(s.last_close, s.sma_120, s.sma_200,
-                                 ticker=s.holding.ticker, sma_250d=s.sma_250d)
-        if expected != s.signal:
-            return None
         roles = ("定投 DCA" if s.strategy.dca_line else "仅观察，不触发", "大额 LUMP_SUM")
         refs = []
         for line, role in zip(s.reference_lines, roles, strict=True):
@@ -85,6 +81,21 @@ def _format_input(signals: list[StockSignal]) -> str:
     summary = (f"信号汇总:LUMP_SUM={counts['LUMP_SUM']},DCA={counts['DCA']},"
                f"无信号={counts['NONE']},取数失败={counts['error']}")
     return "\n".join([summary, "", "逐只明细(ticker | 现价 | 参考线、用途与偏离度 | 信号):", *rows])
+
+
+def incomplete_intro(signals: list[StockSignal]) -> str | None:
+    """缺数时不请模型猜测未核实的股票。已核实的信号仍然保留。"""
+    valid = [s for s in signals if verified(s)]
+    if len(valid) == len(signals):
+        return None
+    if not valid:
+        return "本期持仓行情暂缺，暂不判断信号。"
+    active = [f"{s.holding.ticker} {'大额' if s.signal == 'LUMP_SUM' else '定投'}"
+              for s in valid if s.signal != "NONE"]
+    absent = [s.holding.ticker for s in signals if not verified(s)]
+    missing = "、".join(absent) if len(absent) <= 3 else f"另有 {len(absent)} 项"
+    fact = "中，当前信号为" + "、".join(active) if active else "均未触发信号"
+    return f"已核实的 {len(valid)} 项持仓{fact}。{missing} 行情暂缺，暂不判断。"
 
 
 def write_intro(signals: list[Any], *, client: LLMClient, history=None) -> str | None:

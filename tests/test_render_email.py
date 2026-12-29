@@ -619,6 +619,29 @@ def test_previous_marker_preserves_pointer_and_matches_previous_score(score, pre
     assert doc == baseline
 
 
+@pytest.mark.parametrize("score,previous", [(60.4, 62.5), (62.5, 60.4)])
+def test_mood_leader_survives_mail_table_font_resets(score, previous):
+    # 测试压缩后的发件 HTML，避免嵌套表格重新套用邮箱默认行高。
+    gauge = BeautifulSoup(_mood_email(score, previous), "html.parser").select_one(
+        "[data-sentiment-gauge]"
+    )
+    axis = gauge.select_one("[data-sentiment-pointer-axis]")
+    spacers = axis.select('td[height="9"]')
+    assert len(spacers) == 2
+    for cell in spacers:
+        assert not cell.get_text()  # 包括不换行空格，它也能撑开折线
+        assert "font-size:0!important" in cell["style"]
+        assert "line-height:0!important" in cell["style"]
+    for cell in axis.tr.find_all("td", recursive=False):
+        assert f'width:{cell["width"]}' in cell["style"]
+    for name, height in (("score-tail", 8), ("pointer-gap", 12), ("pointer-glyph", 10)):
+        item = axis.select_one(f"[data-sentiment-{name}]")
+        assert f"line-height:{height}px!important" in item["style"]
+    digits = gauge.select_one("[data-sentiment-score-face] span")
+    assert "line-height:30px!important" in digits["style"]
+    assert "line-height:14px!important" in gauge.select_one("[data-sentiment-glass-cell]")["style"]
+
+
 @pytest.mark.parametrize(
     "score,previous", [(50, 50), (46, 46.1), (18, 0), (95, 100), (0, 3), (100, 96)]
 )

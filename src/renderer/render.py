@@ -315,7 +315,7 @@ def _voice_body(point, summary) -> str:
 
     evidence = getattr(point, "evidence", ())
     if evidence and all(
-        row.get("presentation_version") in (28, 29, PRESENTATION_VERSION)
+        row.get("presentation_version") in (28, 29, 30, PRESENTATION_VERSION)
         and row.get("presentation_speaker") == summary.person for row in evidence
     ):
         return point.text
@@ -484,6 +484,7 @@ def render_email(
     jiangsu_fuel_alert: Any | None = None,    # JiangsuFuelAlert（调价前 1—2 天）
     # M4 LLM 加工产物
     sentiment_verdict: dict | None = None,           # {verdict, argument}
+    signal_changes: dict[str, str] | None = None,
     previous_sentiment_score: float | None = None,   # 上一应刊日已投递的同口径综合分
     company_news_summary: Any | None = None,          # CompanyNewsSummary {summary_html, footnotes}
     company_news_fallback_note: str | None = None,    # 个股加工/数据源失败时的受控占位语
@@ -538,6 +539,7 @@ def render_email(
     )
     html = template.render(
         signals=signals,
+        signal_changes=signal_changes or {},
         signal_groups=[
             {
                 "strategy": strategy,

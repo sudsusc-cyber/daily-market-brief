@@ -24,7 +24,7 @@ from src.processors.presentation_vocabulary import (
 HOLDINGS = [*ACTIVE_HOLDINGS, Holding("0700.HK", "腾讯控股", "tencent.com"),
             Holding("9992.HK", "泡泡玛特", "popmart.com")]
 
-PRESENTATION_VERSION = 30
+PRESENTATION_VERSION = 31
 _MEDIA_LABELS_V24 = {label.casefold(): group for group in (
     *_PUBLISHERS.values(),
     ("Forbes", "福布斯"),
@@ -665,6 +665,21 @@ def company_body(text: str, ticker: str, *, _version: int = PRESENTATION_VERSION
     return text
 
 
+def independent_company_update(text: str, company: str) -> tuple[str, str] | None:
+    """Only split a complete background sentence followed by a fresh explicit subject."""
+    first, stop, second = text.partition("。")
+    second = second.strip()
+    if (not stop or len(first) < 6 or not company or not second.startswith(company)
+            or "。" in second.rstrip("。") or re.search(r"[“”「」！？：]|据称|据悉|据报道|消息|传闻|否认|不实|如果|除非|取决于", first)):
+        return None
+    action = second[len(company):].lstrip()
+    if not re.match(r"(?:现已|已|正式|首次|又|还)?(?:宣布|确认|签署|发布|推出|上调|下调|完成|开始|暂停|撤回|取消|停止|批准|获得|披露)", action):
+        return None
+    if re.search("该|此举|上述|相关|这项|这笔|其后|随后|同一|由此|对此|为此", action):
+        return None
+    return first + stop, second
+
+
 def macro_context_text(text: str, antecedent: str) -> str:
     """Elide only an exact repeated causal subject, retaining all new context."""
     prefix = antecedent + '，因'
@@ -692,7 +707,7 @@ def replay_presentation(validated: str, row: dict) -> str:
     if version == 3:
         output = present(validated, source_name=str(row.get("source_name", "")), _version=3).text
         return voice_text(output, str(row.get("presentation_speaker", "")), _version=version) if row.get("presentation_speaker") else output
-    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, PRESENTATION_VERSION):
+    if version in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, PRESENTATION_VERSION):
         output = present(validated, source_name=str(row.get("source_name", "")), original_text=str(row.get("excerpt", "")), _version=version).text
         if version >= 18 and row.get('source_kind') == 'analysis':
             output = '作者分析：' + output
@@ -700,6 +715,10 @@ def replay_presentation(validated: str, row: dict) -> str:
             output = macro_context_text(output, row['macro_context_antecedent'])
         if version >= 10 and row.get("presentation_company"):
             output = company_body(output, row["presentation_company"], _version=version)
+            if version >= 31 and row.get("company_repeated_prefix"):
+                update = independent_company_update(output, " / ".join(row.get("presentation_companies", [])))
+                if update and update[0] == row["company_repeated_prefix"]:
+                    output = update[1]
         return (
             voice_text(output, str(row.get("presentation_speaker", "")), binding=row.get('speaker_attribution'), _version=version)
             if row.get("presentation_speaker")
