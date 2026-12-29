@@ -613,7 +613,7 @@ def main() -> int:
         macro_news_summary = merged
     frontier_report.items = remaining
     frontier_labs_items = frontier_report.items
-    frontier_labs_fallback_note = frontier_report.fallback_note
+    # 前沿动态只刊发核验通过的内容。缺稿原因进入质量告警和审计。
     if frontier_report.failures:
         _record_quality_alert(
             f"前沿动态状态={frontier_report.state}："
@@ -725,7 +725,6 @@ def main() -> int:
         buffett_13f=buffett_bundle,
         jiangsu_fuel_alert=jiangsu_fuel_alert,
         frontier_labs_items=frontier_labs_items,
-        frontier_labs_fallback_note=frontier_labs_fallback_note,
         judgment_section=judgment_section,
     )
 
