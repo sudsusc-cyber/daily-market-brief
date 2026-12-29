@@ -136,13 +136,23 @@ class EditorialHistory:
     def capture(self, company, figures) -> None:
         """仅记录最终进入邮件的条目，不记录采集但未采用的候选。"""
         if company and not company.is_silence:
-            soup = BeautifulSoup(company.summary_html, "html.parser")
-            for row in soup.find_all("div", recursive=False):
-                name = row.find("span")
-                self.remember("company", name.get_text(strip=True) if name else "", _published_text(row))
+            # 只记最终刊出的逐条事实，避免同一公司的一条新消息掩盖另一条旧闻。
+            if getattr(company, "evidence", None):
+                for fact in company.evidence:
+                    name = " / ".join(fact.get("presentation_companies", []))
+                    if name:
+                        self.remember("company", name, fact["output_text"])
+            else:
+                self._capture_legacy_company(company)
         for summary in figures:
             for item in summary.items:
                 self.remember("figures", summary.person, getattr(item, "history_text", "") or item.text)
+
+    def _capture_legacy_company(self, company) -> None:
+        soup = BeautifulSoup(company.summary_html, "html.parser")
+        for row in soup.find_all("div", recursive=False):
+            name = row.find("span")
+            self.remember("company", name.get_text(strip=True) if name else "", _published_text(row))
 
     def commit(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -41,6 +41,7 @@ _TERM_RE = re.compile(
     + r")(?![a-z0-9])",
     re.I | re.ASCII,
 )
+_YEAR_OVER_YEAR = r"year[ -](?:over|on)[ -]year|\d+(?:\.\d+)?%\s*yoy"
 _CONTEXT = (
     (r"lower[-‐‑]cost", "lower-cost 指成本更低。earlier and lower-cost access to 可译为“更早、以更低的成本用上”。"),
     (r"call(?:s|ed|ing)? for.{0,50}lower[-‐‑]cost", "用“呼吁”表达诉求，别写成已经落实。"),
@@ -62,7 +63,6 @@ _CONTEXT = (
     (r"heard (?:[a-z-]+,? ){0,6}(?:comments?|remarks?|statements?)", "heard remarks 只说听到言论，未署名就不写谁发表。"),
     (r"sees (?:higher|lower) (?:capital (?:spending|expenditures?)|capex)", "保留“预计”。若有 as 引出的背景，先写背景，再写公司预期。"),
     (r"retail sales", "retail sales 译为零售额。"),
-    (r"year[ -](?:over|on)[ -]year|\d+(?:\.\d+)?%\s*yoy", "year over year 或 YOY 译为同比。"),
     (r"twd[ \t]*\d[\d.,]*\s*(?:bn|mn|[bm]|billion|million)", "TWD 指新台币。bn 是十亿，金额用中文单位。"),
     (r"oust(?:er|ed)", "ouster 指被迫离职。写成“被迫离职时”，不用“他的被迫离职”。"),
     (r"distill(?:ation|ed|ing)?", "模型 distillation 译为蒸馏，保留技术方法。"),
@@ -108,6 +108,17 @@ def _instruction(sources: Iterable[str], *, positions: Iterable[int] | None = No
         hints = [focus] if focus else []
         if re.search(r"\s[-–—]\s[A-Z][a-zA-Z .&]{1,28}$", text):
             hints.append("末尾的媒体署名保留原样，不把它当成说话人。")
+        if re.search(r"\bhere(?:['’]s| is) (?:how|why)\b", text, re.I):
+            hints.insert(0, "末尾的阅读提示另起一句。只译原文，别补写方法或原因。")
+        if re.search(r"\b(?:says?|said|tells?|told)\b.{0,40}\b(?:he|she|his|her)\b", text, re.I):
+            hints.insert(0, "自述时保留说话人和动作对象，避免连续用代词。保留原文的否定和条件。")
+        percent = "百分比照抄原数字和 % 号，不改成汉字。" if re.search(r"\d\s*%", text) else ""
+        if re.search(r"\b(?:" + _YEAR_OVER_YEAR + r")\b", text, re.I):
+            percent += "year over year 或 YOY 译为同比。"
+        if percent:
+            hints.insert(0, percent)
+        if re.search(r"\b[A-Z][\w.-]+['’]s (?:[A-Z][\w.-]* ){1,3}[A-Z][\w.-]*", text):
+            hints.insert(0, "机构名和人名都保留，按“机构的姓名”写，别省去所属机构。")
         if RENT_OUT.search(text):
             hints.append("rent … to 指向客户出租，别写成自己租用。")
         hints.extend(hint for pattern, hint in _CONTEXT if re.search(r"\b(?:" + pattern + r")\b", text, re.I))
@@ -227,11 +238,26 @@ _REPAIR_HINTS = {
 }
 
 
-def _repair_context(previous: dict) -> str:
+def _repair_context(previous: dict, original: str = "") -> str:
     """失败译文只作反例，修正后仍须通过同一套原文核验。"""
     errors = previous.get("errors", [])
     if not errors:
         return ""
+    # Only echo short, source-backed tokens in the user payload. Do not show
+    # the rejected translation again when a literal token went missing.
+    literals = []
+    if "quantities_or_units" in errors:
+        literals.extend(re.findall(r"(?<![\w.])[+-]?\d+(?:[.,]\d+)*\s*%", original))
+    for code in errors:
+        kind, _, value = code.partition(":")
+        if kind == "entity" and re.fullmatch(r"[A-Za-z0-9.一-鿿 -]{1,45}", value) and value in original:
+            literals.append(value)
+    if literals:
+        required = json.dumps(list(dict.fromkeys(literals)), ensure_ascii=False)
+        others = dict.fromkeys(_REPAIR_HINTS[code] for code in errors
+                               if code != "quantities_or_units" and code in _REPAIR_HINTS)
+        correction = "。".join(others)
+        return "\n重译本条，逐字保留这些原文片段，按原文核对归属和顺序：" + required + correction
     hints = dict.fromkeys(
         _REPAIR_HINTS.get(code.split(":", 1)[0], "核对原文动作、对象和限定") for code in errors
     )
@@ -307,7 +333,7 @@ def translate_titles(
                     json.dumps(text, ensure_ascii=False) if "\n" in text or "\r" in text else text
                 )
                 lines.append(
-                    f"▦ {position}: {encoded}" + _repair_context(diagnostics.get(index, {}))
+                    f"▦ {position}: {encoded}" + _repair_context(diagnostics.get(index, {}), text)
                 )
             resp = client.chat(
                 "\n".join(lines),

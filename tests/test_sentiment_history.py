@@ -58,7 +58,10 @@ def test_corrupt_or_unwritable_cache_is_optional(tmp_path):
     save_score(path, DAY, PRIOR)
     save_score(tmp_path, DAY, PRIOR)
     payload = json.loads(path.read_text())
-    assert set(payload) == {"edition", "score", "weights"}
+    assert set(payload) == {"edition", "score", "weights", "levels"}
+    assert payload.pop("levels") == {"VIX": 30, "DXY": 50}
+    path.write_text(json.dumps(payload))
+    assert previous_score(tmp_path, NEXT, CURRENT) == 40
     path.write_text(json.dumps(payload | {"score": False}))
     assert previous_score(tmp_path, NEXT, CURRENT) is None
 
@@ -111,6 +114,7 @@ def test_main_advances_after_acceptance_only(tmp_path, monkeypatch, mode):
 
     def send(**kwargs):
         assert path.read_bytes() == original
+        assert not (tmp_path / "signal_history.json").exists()
         assert mode != "preview"
         if mode == "failed":
             raise RuntimeError("SMTP failure")
@@ -125,6 +129,7 @@ def test_main_advances_after_acceptance_only(tmp_path, monkeypatch, mode):
     else:
         assert main.main() == 0
     assert render.call_args.kwargs["previous_sentiment_score"] == 40
+    assert (tmp_path / "signal_history.json").exists() == (mode in ("daily", "partial"))
     if mode in ("daily", "partial"):
         assert json.loads(path.read_text())["score"] == 55
     else:

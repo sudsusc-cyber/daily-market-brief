@@ -115,3 +115,13 @@ def should_send_today(today_bj: date) -> tuple[bool, str]:
     if not is_us_market_open(target):
         return False, f"美股 {target.isoformat()} 休市(周末/节假日),今日跳过"
     return True, f"美股 {target.isoformat()} 正常交易,继续发送"
+
+
+def previous_edition(today: date) -> date | None:
+    """上一应刊日。漏刊或缺数时，不跨过它去找更旧的基准。"""
+    if should_send_today(today)[0]:
+        for days in range(1, 8):
+            day = today - timedelta(days=days)
+            if should_send_today(day)[0]:
+                return day
+    return None

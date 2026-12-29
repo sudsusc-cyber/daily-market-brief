@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from src.collectors.company_news import CompanyNewsBundle, NewsItem, _is_relevant
+from src.processors.company_repetition import distinct_rows
 from src.processors.edition_composition import compose_company_rows
 from src.processors.editorial_rules import COMPANY, ranked_ids, record_choice, report_card
 from src.processors.html_safe import (
@@ -353,7 +354,6 @@ def _rebuild_safe_summary(
             raw_rows.append(("", strip_all_tags(line)))
 
     verified_rows = []
-    evidence = []
     rejections = []
     for cn, summary in raw_rows:
         company = strip_all_tags(cn).strip()
@@ -408,9 +408,17 @@ def _rebuild_safe_summary(
     for company, ticker, mapping in verified_rows:
         bucket = grouped.setdefault(company, {'ticker': ticker, 'rows': []})
         bucket['rows'].extend(mapping)
-    raw_rows = []
+    groups = {}
     for company, bucket in grouped.items():
         rows = compose_company_rows(bucket['rows'], bucket['ticker']) if bucket['ticker'] else bucket['rows']
+        groups[company] = rows
+    return _render_groups(groups, flat_items, rejections)
+
+
+def _render_groups(groups, flat_items, rejections):
+    evidence = []
+    raw_rows = []
+    for company, rows in groups.items():
         evidence.extend(rows)
         parts = []
         for row in rows:
@@ -615,9 +623,17 @@ def summarize(
                 audit.append({"phase": "coverage_recovery_failure", "error": type(exc).__name__,
                               "retained_sources": len(summary.footnotes)})
                 logger.warning("news_summarizer.coverage_recovery_failed type=%s", type(exc).__name__)
+            before_urls = {note.url for note in summary.footnotes}
+            rows = distinct_rows(summary.evidence, history, client, audit)
+            if rows != summary.evidence:
+                groups = {}
+                for row in rows:
+                    groups.setdefault(" / ".join(row["presentation_companies"]), []).append(row)
+                summary = _render_groups(groups, flat_items, summary.content_rejections) or CompanyNewsSummary(
+                    summary_html="", is_silence=True, content_rejections=summary.content_rejections,
+                )
             summary.selection_audit = audit
             if history is not None:
-                before_urls = {note.url for note in summary.footnotes}
                 summary = history.filter_company(summary)
                 removed = before_urls - {note.url for note in summary.footnotes}
                 if removed:

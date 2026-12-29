@@ -73,7 +73,8 @@ from src.utils.idempotency import already_sent_today
 from src.utils.publication import candidate_sources, published_pending, summary_urls
 from src.utils.runtime_budget import RuntimeBudget, llm_wall_timeout_seconds
 from src.utils.secrets import mask_emails
-from src.utils.sentiment_history import previous_score, save_score
+from src.utils.sentiment_history import compare_sentiment, save_score
+from src.utils.signal_history import save_signals, signal_changes
 from src.valuation.models import FreshnessResult, ValuationDisplay
 from src.valuation.morningstar import MorningstarPublicProvider
 from src.valuation.qqqm import cached_qqqm_display, prepare_qqqm_display
@@ -626,7 +627,8 @@ def main() -> int:
     judgment_section = None
 
     logger.info("processors.holdings_intro")
-    holdings_intro_text = holdings_intro.write_intro(signals, client=llm, history=editorial_history)
+    missing_note = holdings_intro.incomplete_intro(signals)
+    holdings_intro_text = missing_note or holdings_intro.write_intro(signals, client=llm, history=editorial_history)
     if signals and holdings_intro_text is None:
         _record_quality_alert("持仓引言加工失败：已使用确定性说明。")
 
@@ -687,7 +689,11 @@ def main() -> int:
             subtype=None,
         )
     )
+    prior_score, comparison = compare_sentiment(_STATE_DIR, now_bj.date(), sentiment_verdict)
+    if comparison:
+        sentiment_verdict = dict(sentiment_verdict, argument=comparison)
     html = render_email(
+        signal_changes=signal_changes(_STATE_DIR, now_bj.date(), signals),
         signals=signals,
         generated_at=now_bj,
         logo_cids=logo_cids,
@@ -702,7 +708,7 @@ def main() -> int:
         # 加工产物；失败区块使用受控占位语，不展示未经筛选的原始列表。
         sentiment=sentiment_bundle,
         sentiment_verdict=sentiment_verdict,
-        previous_sentiment_score=previous_score(_STATE_DIR, now_bj.date(), sentiment_verdict),
+        previous_sentiment_score=prior_score,
         company_news=cn_bundles,
         company_news_summary=company_news_summary,
         company_news_fallback_note=company_news_fallback_note,
@@ -817,7 +823,8 @@ def main() -> int:
             "frontier": frontier_report.health(),
             "sentiment": {"fallback": sentiment_verdict is None or bool(sentiment_verdict.get("argument_fallback"))},
             "judgment": {"processing_failures": int(judgment_error is not None)},
-            "holdings_intro": {"fallback": bool(signals) and holdings_intro_text is None},
+            "holdings_intro": {"fallback": bool(signals) and (missing_note is not None or holdings_intro_text is None),
+                               "missing_quotes": missing_note is not None},
             "fuel": {"fallback": jiangsu_fuel_alert is not None and jiangsu_fuel_alert.forecast_method == "schedule_only"},
             "collection": {"timeout_count": len(timeout_events())},
         },
@@ -889,6 +896,7 @@ def main() -> int:
     # 正式投递已获 SMTP 接受。预览提前返回，定向试发和强制重发不改变前值。
     if delivery.accepted and not force_send:
         save_score(_STATE_DIR, now_bj.date(), sentiment_verdict)
+        save_signals(_STATE_DIR, now_bj.date(), signals)
     try:
         commit_published_values(
             valuation_displays,
